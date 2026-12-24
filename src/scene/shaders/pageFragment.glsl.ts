@@ -1,3 +1,4 @@
+import { WINDOW_GLSL } from './window.glsl';
 import { STOCK_LIGHT_GLSL } from './stockLight.glsl';
 import { DEW_GLSL } from './dew.glsl';
 import { MARKER_GLSL } from './marker.glsl';
@@ -8,6 +9,7 @@ export const PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
 ${FOLD_GLSL}
 ${MARKER_GLSL}
+${WINDOW_GLSL}
 uniform sampler2D uPageTex;
 ${DEW_GLSL}
 
@@ -159,6 +161,20 @@ void main() {
   float pane = smoothstep(0.19, 0.31, abs(perpDist)) * (1.0 - smoothstep(0.29, 0.36, abs(perpDist)));
   float sunShaft = shaftMask * (0.98 + 0.14 * foliage - pane * 0.18) + 0.12 * spill;
 
+  float shade = branchShadow(vWorldPos);
+  sunShaft *= 1. - .86 * shade;
+  // The far edge of the curtain closes the light down to the first line.
+  // Pin its height to the actual writing on the sheet, including reflow.
+  float hush = gl_FrontFacing && vTurnAmt > .001 ? 0. : uWindow.y;
+  if (hush > 0.) {
+    float head = 1. - uGrid.x + .24 * uStrokes[0].z;
+    vec2 rel = uv - vec2(uStrokes[0].x + .136, head);
+    float crossRay = rel.y - .197 * rel.x + foliage * .052;
+    float beam = 1. - smoothstep(.036, .163, abs(crossRay));
+    beam *= 1. - smoothstep(.132, .54, abs(rel.x));
+    sunShaft = mix(sunShaft, (1.27 - .38 * shade) * beam + .075 * penumbra, hush);
+  }
+
   // Diffuse light from the open room keeps the whole block of handwriting
   // readable. Only clear stock near the margins falls into deep teal shadow.
   float radius = length((uv - vec2(0.52, 0.54)) * vec2(1.10, 1.22));
@@ -184,6 +200,7 @@ void main() {
   vec2 sunA = (uv - vec2(.515-separation,.53-separation*.48)) * vec2(.89,1.19);
   vec2 sunB = (uv - vec2(.515+separation,.53+separation*.48)) * vec2(.91,1.25);
   float twin = uTwinFlameWarmth * (exp(-67.0 * dot(sunA,sunA)) + exp(-74.0 * dot(sunB,sunB)));
+  ambient *= (1. - .31 * shade) * (1. - hush * .63);
   vec3 irradiance = ambient * (0.8 + 0.3 * ndl);
   irradiance += direct * (sunShaft + 0.35 * twin) * (0.42 + 0.95 * ndl) * (0.64 + 0.36 * lowSun);
   // Cooler indirect light preserves the deep blue-black ink. A paper
@@ -210,6 +227,7 @@ void main() {
     vec3 wash = mix(vec3(.204,.167,.124),vec3(.066,.129,.201),blueHour);
     vec3 back = albedo * wash * (.66 + .53 * shoulder + .17 * sunShaft) * reach * seam;
     back *= (1. + 1.2 * relief) * (.68 + .32 * smoothstep(0.,.014,edge));
+    back *= (1. - .48 * shade) * (1. - .49 * hush);
     col = mix(col * smoothstep(-.53, .28, vWorldPos.z), back, laid);
   } else if (vTurnAmt > .03) {
     col *= 1. - vec3(.68,.64,.56) * flapShadow(vTurnAmt,uv);

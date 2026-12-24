@@ -694,7 +694,7 @@ async function bootstrap(): Promise<void> {
       const outPage = transcript.pages[pageIndex - 1];
       if (outPage) {
         const outKey = `${outPage.trackId}-${outPage.pageIndex}-${widthPx}-${heightPx}-${viewportWidth}-${pageRenderer.fontsFailed}`;
-        if (outKey !== lastOutgoingPageKey) {
+        if (texResult.updated || outKey !== lastOutgoingPageKey) {
           const outCue = computeCueState(
             trackId,
             Math.max(outPage.displayStart_s, outPage.displayEnd_s - 0.1),
@@ -766,6 +766,11 @@ async function bootstrap(): Promise<void> {
       controls.setTime(currentTime, audio.getDuration());
       transcriptDrawer.updateTime(currentTime);
       syncCalibrationReadout(currentTime);
+      // Write the next sheet in short passes before the actual turn. A seek
+      // can still display any page synchronously, even partway through a pass.
+      if (!forceImmediate && nextPage !== activePage && activePage.displayEnd_s - currentTime <= 2) {
+        pageRenderer.prepareTurn(nextPage, qualityTier, texture => scene.warmPageTexture(texture));
+      }
     }
 
   }

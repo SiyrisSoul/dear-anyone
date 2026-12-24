@@ -60,7 +60,7 @@ async function run() {
     const page = await context.newPage();
 
     page.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(`CONSOLE ERROR: ${msg.text()}`);
+      if (msg.type() === 'error' || /WebGL: INVALID_|GL_INVALID_/i.test(msg.text())) errors.push(`CONSOLE ERROR: ${msg.text()}`);
     });
     page.on('pageerror', (err) => errors.push(`PAGE ERROR: ${err.message}`));
     page.on('response', (res) => {
@@ -174,7 +174,7 @@ async function run() {
     });
     const page4k = await ctx4k.newPage();
     page4k.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(`4K CONSOLE ERROR: ${msg.text()}`);
+      if (msg.type() === 'error' || /WebGL: INVALID_|GL_INVALID_/i.test(msg.text())) errors.push(`4K CONSOLE ERROR: ${msg.text()}`);
     });
     page4k.on('pageerror', (err) => errors.push(`4K PAGE ERROR: ${err.message}`));
     await page4k.goto(BASE_URL, { waitUntil: 'networkidle' });
@@ -206,6 +206,13 @@ async function run() {
       ok: turns.some(t => t.turn > .1 && t.turn < .9) && turns.every(t => t.lift === 0 && t.card),
       detail: turns,
     });
+
+    // A distant seek can land on the oldest layout in the measurement cache.
+    // Revisit both sides of a page cut and give the next rAF time to repopulate it.
+    for (const time of [2.9, 84.77, 134.9, 169.2, 50, 22, 134, 185, 92.68, 215.7, 241]) {
+      await page.evaluate(t => window.__DEAR_ANYONE_DEBUG__.seekTo(t), time);
+      await waitFrames(page, 3);
+    }
 
     // The glass close-up follows the page cut. Holds and seeks agree.
     const detail = [];
@@ -246,7 +253,7 @@ async function run() {
     });
     const mPage = await mobileCtx.newPage();
     mPage.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(`MOBILE CONSOLE ERROR: ${msg.text()}`);
+      if (msg.type() === 'error' || /WebGL: INVALID_|GL_INVALID_/i.test(msg.text())) errors.push(`MOBILE CONSOLE ERROR: ${msg.text()}`);
     });
     await mPage.goto(BASE_URL, { waitUntil: 'networkidle' });
     await waitForApp(mPage);

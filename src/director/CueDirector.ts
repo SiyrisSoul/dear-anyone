@@ -434,13 +434,14 @@ function computeTrack2CueState(
       z: isSpokenOutro ? 2.88 : 3.25,
       rotZ: 0,
     };
-  } else if (isSpokenOutro) {
-    // Intimate close framing, zero drift during spoken "Nicole." & final line.
+  } else if (t >= 239) {
+    // Settle before his first spoken word without a one-frame lens jump.
+    const still = smoothstep(239,243.95,t);
     cameraTarget = {
-      x: 0,
-      y: -0.02,
-      z: lerp(3.02, 2.84, smoothstep(243.95, 267.18, t)),
-      rotZ: 0,
+      x: lerp(Math.sin(t * .055) * .04, 0, still),
+      y: lerp(Math.cos(t * .045) * .025, -.02, still),
+      z: t < 243.95 ? lerp(3.24, 3.02, still) : lerp(3.02, 2.84, smoothstep(243.95, 267.18, t)),
+      rotZ: lerp(Math.sin(t * .035) * .01, 0, still),
     };
   } else if (coverAlignBlend > 0.01) {
     cameraTarget = {

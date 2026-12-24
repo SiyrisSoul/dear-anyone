@@ -7,8 +7,8 @@
     <meta name="color-scheme" content="dark" />
     <title>Dear Anyone</title>
     <meta name="description" content="Listen to both songs on Dear Anyone and follow the handwritten lyrics as the journal turns." />
-    <link rel="preload" as="image" href="/media/first-light.webp" fetchpriority="high" />
-    <link rel="preload" as="image" href="/media/Dear-Anyone.jpg" crossorigin="anonymous" fetchpriority="high" />
+    <link rel="preload" as="image" href="/media/arrival.webp" imagesrcset="/media/arrival.webp 1024w, /media/first-light.webp 1280w" imagesizes="(max-width: 900px) 50vmax, (max-height: 510px) 50vmax, 100vmax" fetchpriority="high" />
+    <link rel="preload" as="image" href="/media/cover-plate.webp" crossorigin="anonymous" fetchpriority="low" />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -27,10 +27,21 @@
       #app .boot-curtain.is-done, #app .boot-curtain.is-exposing {
         opacity: 0; visibility: hidden; pointer-events: none;
       }
-      .boot-art {
-        display: block; width: 100%; height: 100%; object-fit: cover;
+      .boot-frame {
+        position: absolute; inset: 0; overflow: hidden;
         animation: focus-ink 2.7s cubic-bezier(.22,.58,.23,1) both;
       }
+      /* A thumbnail is part of the document. The full poster dissolves in
+         after decoding, so partially received rows are never shown. */
+      .boot-frame::before {
+        content: ""; position: absolute; inset: -4%; filter: blur(1.1vmax);
+        background: center / cover url("data:image/webp;base64,UklGRkQDAABXRUJQVlA4IDgDAABQEQCdASo4ADgAPnUyk0YkoyGhKhZtyJAOiWYAtvtaTDezebHau3tGzhW4VHpgG87z9Dn1ty7x6MnlvTB/DwOmKVCOfWKI9Jh3zboA2GjczLEwePmia2eD7HouZQK3qUT9EWC+vUJr1fhGUPP2f9nEk6taCvlsP6zGWExPZXzR1ZNb38inzIoBiDTGVrtd/P/R24AA/v4cJ+5c6ENO9eoIR1ar/qPs33YpLLaKshfjXZINVQ6qhG4UrviW2giKjdqCrcL835vrXMMpZ3QUhMTulz2F+rLIk3shUb9TznrZ7o+y71UQBs4jsJ9VFAFU2sijZ5xNbIP/5dHBm//3+C/6sZbFHUKbYYgpCEWw3WsVrbGLuSGxo1+XDyD9oJApwVGRr6MmL2hRBaVj6nY5Q7CiD2x4/bHKMKEYm4VZl4p7HY81wn+PSTUD1d1pvm3f1Kb/Q6Zn7+gOs+E1scEP4xKapG0WKh9pIrm4GXvyp7M+3wHeS3qWpp4mnit9N5VGHp9U42DT9bS6KIOc3W+jEVrlUve3O7x+sbXKOw4vM1Mt3/z326Sz93IeSJhUC14sjBDPuE15dt5UVgV+A9LReuuw1VFYMDqI+97otdUXAGF4b8W/R1zAkjHtCnMUUE+GSOnjV3H0mB8NNa+hsaWhiYJ0QtwH0eUntqtAI0x/jI9fqbklrAxkC4zjLm5EgoIEXOkn97R/j14Rqx+fxk7khbPhDQUkeg8FbXBRnkoZYiYjB6tCEqlsqiSFxHVCY/Pz6C6uJYGAiP7z1fpCip+G6KbZKmw9iKBGFK4KbqMaWK88SndUbx45vgK3BPo7by13yJLmnit2SrQlVfxv3swDtN3egpV8G/niARnoovH69ttgYDYPsD0HcDw04MgwbC7wKiCNze2dwckbZGWQgnzZOq/MdHLEuGNzWadH7fLhaArNuDMZWQgc4x4aTwKriGwrP2vrJURSZy1PzDpihyVBu22pouk+1NqN8kRgbwUYUPYd6DJ6IyswpDfjGZq366gLyIQwHgjIbbPXPAArCJlnlPsoD+66YAwKWleMbqfkUwdEts6VhlVBRbMkjv7n3KAoVcgz+26gAc/AAA==");
+      }
+      .boot-art {
+        position: absolute; display: block; width: 100%; height: 100%; object-fit: cover;
+        opacity: 0; transition: opacity .56s ease-in-out;
+      }
+      .boot-art.focused { opacity: 1; }
       .boot-curtain::before, .boot-curtain::after {
         content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
       }
@@ -39,7 +50,8 @@
           linear-gradient(0deg, #030c0fed,#07111400 32%);
       }
       .boot-curtain::after {
-        background: linear-gradient(124deg,transparent 23%,#ffdf9014 43%,#fff3cf37 50%,#ffcd6808 55%,transparent 67%);
+        inset: -6% -94%;
+        background: linear-gradient(124deg,transparent 36%,#ffdf9014 46%,#fff3cf37 50%,#ffcd6808 53%,transparent 61%);
         mix-blend-mode: screen; animation: window-light 5s ease-in-out infinite alternate;
       }
       #app .boot-center {
@@ -67,11 +79,11 @@
         to { filter: none; transform: none; opacity: 1; }
       }
       @keyframes window-light {
-        from { transform: translateX(-55%); opacity: .6; }
-        to { transform: translateX(48%); opacity: .97; }
+        from { transform: translateX(-30%); opacity: .6; }
+        to { transform: translateX(30%); opacity: .97; }
       }
       @media (prefers-reduced-motion: reduce) {
-        #app .boot-curtain, .boot-art, .boot-mark path, .boot-curtain::after { animation: none; transition: none; }
+        #app .boot-curtain, .boot-frame, .boot-art, .boot-mark path, .boot-curtain::after { animation: none; transition: none; }
       }
       @media (max-height: 430px) { .boot-mark { width: 76px; height: 22px; } }
     </style>
@@ -85,7 +97,11 @@
   <body style="background:#051014">
     <div id="app">
       <div class="boot-curtain">
-        <img class="boot-art" alt="Dear Anyone" src="/media/first-light.webp" fetchpriority="high" />
+        <div class="boot-frame">
+          <img class="boot-art" alt="Dear Anyone" src="/media/arrival.webp" fetchpriority="high"
+            srcset="/media/arrival.webp 1024w, /media/first-light.webp 1280w" sizes="(max-width: 900px) 50vmax, (max-height: 510px) 50vmax, 100vmax"
+            onload="this.classList.add('focused')" />
+        </div>
         <div class="boot-center">
           <svg viewBox="0 0 92 29" class="boot-mark" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" stroke-linecap="round">
             <path pathLength="1" d="M1 15h22l3-3 3 3-3 3-3-3 M91 15H69l-3-3-3 3 3 3 3-3" opacity=".77"/>

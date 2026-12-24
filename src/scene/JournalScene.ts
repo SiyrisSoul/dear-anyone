@@ -13,6 +13,8 @@ import {
   createPageStackGroup,
   type BindingAssembly,
 } from './JournalGeometry';
+import coverPreviewUrl from './cover-preview.webp?inline';
+import { EP_COVER_URL } from '../data/tracks';
 import { cameraBeat } from '../director/CameraBeats';
 import { makeCover } from './ClothCover';
 import { makeTurnedLeaves } from './TurnedLeaves';
@@ -198,7 +200,6 @@ export class JournalScene {
   private readonly coverMesh: THREE.Mesh;
   private readonly coverMat: THREE.ShaderMaterial;
   private coverTexture: THREE.Texture | null = null;
-  private coverLoaded = false;
 
   private readonly deskEnv: DeskEnvironment;
   private readonly dustMotes: DustMotes;
@@ -439,6 +440,9 @@ export class JournalScene {
       qualityTier,
       hdrEnabled: this.useHdrPipeline,
     }, false, this.outgoingMarker);
+    for (const mat of [this.activePageMat, this.turningOutMat]) {
+      Object.assign(mat.uniforms, this.deskEnv.window.uniforms);
+    }
     this.turningOutMesh = new THREE.Mesh(this.pageGeo, this.turningOutMat);
     this.turningOutMesh.name = 'journal-turning-out-page';
     this.turningOutMesh.renderOrder = 6;
@@ -481,40 +485,32 @@ export class JournalScene {
     this.embers.setHdrPipeline(this.useHdrPipeline);
     this.journalRoot.add(this.embers.points);
 
-    // Load cover photograph (/media/Dear-Anyone.jpg) immediately with zero flash
-    let signalCover: () => void;
-    this.coverReady = new Promise<void>((resolve) => { signalCover = resolve; });
+    // A small copy of the plate ships with the renderer. A slow or failed
+    // full-resolution request can never expose the first lyric underneath.
     const loader = new THREE.TextureLoader();
-    loader.load(
-      '/media/Dear-Anyone.jpg',
-      (tex) => {
-        signalCover();
-        if (this.disposed) {
+    let sharp = false;
+    const plate = (url: string, preview: boolean) => new Promise<void>(resolve => {
+      loader.load(url, tex => {
+        resolve();
+        if (this.disposed || (sharp && preview)) {
           tex.dispose();
           return;
         }
+        sharp = !preview;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+        this.coverTexture?.dispose();
         this.coverTexture = tex;
-        this.coverLoaded = true;
         this.coverMat.uniforms.uPageTex.value = tex;
         this.activePageMat.uniforms.uTitleArt.value = this.turningOutMat.uniforms.uTitleArt.value = tex;
-        this.applyCoverState();
         this.needsRender = true;
         this.renderNow();
-      },
-      undefined,
-      () => {
-        signalCover();
-        // Graceful fallback if the cover is unavailable.
-        this.coverLoaded = true;
-        this.applyCoverState();
-        this.needsRender = true;
-        this.renderNow();
-      },
-    );
+      }, undefined, () => resolve());
+    });
+    this.coverReady = plate(coverPreviewUrl, true);
+    void plate(EP_COVER_URL, false);
 
     // Pointer parallax handlers
     this.boundPointerMove = (e: PointerEvent) => {
@@ -553,10 +549,7 @@ export class JournalScene {
   }
 
   public async ready(): Promise<void> {
-    await Promise.race([
-      Promise.all([this.coverReady, this.deskEnv.ready]),
-      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-    ]);
+    await Promise.all([this.coverReady, this.deskEnv.ready]);
   }
 
   private computeDpr(w: number, h: number): number {
@@ -653,6 +646,11 @@ export class JournalScene {
     const pin = x + width * .626;
     marker.script.y = pin;
     marker.script.z = 1 - marker.grid.x + marker.script.x * (pin - .5) - width * .087 / marker.grid.w;
+  }
+
+  /** Stage a page between turns, outside the first frame of a new lyric. */
+  public warmPageTexture(texture: THREE.Texture): void {
+    if (!this.disposed) this.renderer.initTexture(texture);
   }
 
   public setPaperTexture(paperTex: THREE.Texture, strokeTime: THREE.Texture, impression: THREE.Texture) {
@@ -763,7 +761,6 @@ export class JournalScene {
       0, .194 - .327 * eased + .109 * Math.sin(eased * Math.PI),
     );
     this.coverMesh.rotation.y = -Math.PI * eased + .036 * eased;
-    this.coverMesh.visible = this.coverLoaded;
     // Carry the left block around the same hinge while closing the book.
     const a = this.coverMesh.rotation.y + Math.PI - .036;
     this.turned.rotation.y = a;
@@ -952,8 +949,11 @@ export class JournalScene {
     const ct = cueState.cameraTarget;
     const live = THREE.MathUtils.smoothstep(this.coverTurnProgress, 0.32, 1);
     const movement = camScale * live;
-    const still = (cueState.trackId === 'track2' && cueState.time >= 243.95) || cueState.isFinalSilence || cueState.isQuietPassage;
-    const amplitude = camScale * (1 - live * (still ? 1 : .56));
+    const glide = (a: number, b: number) => THREE.MathUtils.smootherstep(cueState.time, a, b);
+    const still = cueState.trackId === 'track2'
+      ? glide(62.8,66.26) * (1 - glide(92.61,96.1)) + glide(239.5,243.95)
+      : glide(249.6,252.23);
+    const amplitude = camScale * (1 - live * (.56 + .44 * still));
     const sweep = Math.sin(effTime * .193) + .34 * Math.sin(effTime * .431);
     const lift = Math.cos(effTime * .237 + .79);
     const drift = Math.sin(effTime * .342 - .5);
@@ -980,7 +980,8 @@ export class JournalScene {
     this.coverMat.uniforms.uTime.value = effTime;
     this.coverMat.uniforms.uShade.value = blueHour;
     this.key.color.lerpColors(this.honey, this.sky, blueHour);
-    this.key.intensity = 2.55 - 1.15 * blueHour;
+    const hush = this.deskEnv.window.update(cueState, live, reducedMotion, effTime);
+    this.key.intensity = (2.55 - 1.15 * blueHour) * (1 - hush * .64);
     activeU.uWindowOffset.value = outU.uWindowOffset.value = offset;
     const sunRad = Math.abs(beamAngle) < 0.25 ? 0.62 : Math.abs(beamAngle);
     const lightDirX = -Math.cos(sunRad);
@@ -1002,7 +1003,7 @@ export class JournalScene {
         : THREE.MathUtils.clamp(cueState.pageTurnOutProgress, 0, 1)
       : 0;
 
-    const insideOpen = this.coverTurnProgress > 0.001 || !this.coverLoaded;
+    const insideOpen = this.coverTurnProgress > 0.001;
     this.underPageMesh.visible = this.activePageMesh.visible = insideOpen;
     this.turned.visible = insideOpen && cueState.pageIndex > 0;
     this.turningOutMesh.visible = this.outgoingColorTex !== null;

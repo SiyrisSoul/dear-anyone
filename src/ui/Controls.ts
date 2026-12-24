@@ -101,6 +101,8 @@ export class Controls {
   private readonly coverMargin: HTMLElement;
   private readonly openJournalBtn: HTMLButtonElement;
   private readonly barEl: HTMLElement;
+  private readonly reflection: HTMLElement;
+  private reflectionOffset = 0;
   private readonly statusEl: HTMLElement;
   private readonly volumeReadout: HTMLElement;
   private readonly playPauseBtn: HTMLButtonElement;
@@ -212,8 +214,8 @@ export class Controls {
     this.endedPromptEl.innerHTML = `
       <div class="ended-prompt-inner">
         <button type="button" aria-keyshortcuts="R" class="ended-btn ended-btn--primary" data-action="ended-replay" aria-label="Replay" title="Replay (R)">${ICONS.replay}<span>Replay</span></button>
-        <button type="button" class="ended-btn ended-btn--continue" data-action="ended-continue" hidden aria-label="Continue to track II" title="Continue to track II">${ICONS.next}<span>Continue to II</span></button>
-        <button type="button" class="ended-btn" data-action="ended-cover" aria-label="Return to cover" title="Return to cover">${ICONS.cover}<span>Cover</span></button>
+        <button type="button" class="ended-btn ctrl-key ended-btn--continue" data-action="ended-continue" hidden aria-label="Continue to track II" title="Continue to track II">${ICONS.next}<span>Continue to II</span></button>
+        <button type="button" class="ended-btn ctrl-key" data-action="ended-cover" aria-label="Return to cover" title="Return to cover">${ICONS.cover}<span>Cover</span></button>
       </div>
     `;
     this.endedContinueBtn = this.endedPromptEl.querySelector('[data-action="ended-continue"]') as HTMLButtonElement;
@@ -224,7 +226,8 @@ export class Controls {
     this.barEl.setAttribute('aria-label', 'Playback controls');
     this.barEl.setAttribute('aria-hidden', 'true');
     this.barEl.innerHTML = `
-      <button type="button" class="ctrl-btn ctrl-btn--cover" data-action="return-cover" aria-label="Return to cover" title="Return to cover">
+      <span class="desk-reflection" aria-hidden="true"></span>
+      <button type="button" class="ctrl-btn ctrl-key ctrl-btn--cover" data-action="return-cover" aria-label="Return to cover" title="Return to cover">
         ${ICONS.cover}
       </button>
       <button type="button" class="ctrl-btn ctrl-track" data-action="toggle-track-popover"
@@ -241,13 +244,13 @@ export class Controls {
         <button type="button" class="picker-cover" data-action="picker-cover">${ICONS.cover} Return to cover</button>
       </div>
       <div class="controls-transport">
-        <button type="button" class="ctrl-btn" data-action="prev-track" aria-label="Previous track" title="Previous track">
+        <button type="button" class="ctrl-btn ctrl-key" data-action="prev-track" aria-label="Previous track" title="Previous track">
           ${ICONS.prev}
         </button>
         <button type="button" class="ctrl-btn ctrl-btn--play" data-action="toggle-play" aria-label="Play" aria-keyshortcuts="Space K" title="Play / Pause (Space)">
           ${ICONS.play}
         </button>
-        <button type="button" class="ctrl-btn" data-action="next-track" aria-label="Next track" title="Next track">
+        <button type="button" class="ctrl-btn ctrl-key" data-action="next-track" aria-label="Next track" title="Next track">
           ${ICONS.next}
         </button>
       </div>
@@ -267,14 +270,14 @@ export class Controls {
         <span class="time-readout" aria-label="Elapsed and total time"><span class="time-elapsed">00:00</span><span class="time-total"> / 00:00</span></span>
       </div>
 
-      <button type="button" class="ctrl-btn ctrl-mute" data-action="toggle-volume" aria-label="Mute" aria-keyshortcuts="M" title="Mute (M)">
+      <button type="button" class="ctrl-btn ctrl-key ctrl-mute" data-action="toggle-volume" aria-label="Mute" aria-keyshortcuts="M" title="Mute (M)">
         ${ICONS.volumeHigh}
       </button>
-      <button type="button" class="ctrl-btn ctrl-lyrics" data-action="toggle-transcript" aria-controls="journal-transcript"
+      <button type="button" class="ctrl-btn ctrl-key ctrl-lyrics" data-action="toggle-transcript" aria-controls="journal-transcript"
         aria-expanded="false" aria-label="Toggle transcript" aria-keyshortcuts="T" title="Lyrics (T)">
         ${ICONS.transcript}
       </button>
-      <button type="button" class="ctrl-btn ctrl-settings" data-action="toggle-calibration" aria-controls="journal-settings"
+      <button type="button" class="ctrl-btn ctrl-key ctrl-settings" data-action="toggle-calibration" aria-controls="journal-settings"
         aria-expanded="false" aria-label="Playback settings" title="Playback settings">
         ${ICONS.calibrate}
       </button>
@@ -322,7 +325,7 @@ export class Controls {
       </div>
       <button
         type="button"
-        class="ctrl-btn${this.fullscreenSupported ? '' : ' is-unsupported'}"
+        class="ctrl-btn ctrl-key${this.fullscreenSupported ? '' : ' is-unsupported'}"
         data-action="toggle-fullscreen"
         aria-label="Fullscreen" aria-keyshortcuts="F"
         title="Fullscreen (F)"
@@ -331,6 +334,7 @@ export class Controls {
       </button>
     `;
     this.barEl.classList.toggle('no-fullscreen', !this.fullscreenSupported);
+    this.reflection = this.barEl.querySelector('.desk-reflection')!;
     this.playPauseBtn = this.barEl.querySelector('[data-action="toggle-play"]') as HTMLButtonElement;
     this.seekInput = this.barEl.querySelector('#journal-seek-slider') as HTMLInputElement;
     this.timeReadout = this.barEl.querySelector('.time-readout') as HTMLElement;
@@ -552,8 +556,14 @@ export class Controls {
     this.closePopovers();
   };
 
-  private readonly handleUserActivity = (): void => {
+  private readonly handleUserActivity = (event: PointerEvent | TouchEvent): void => {
     this.wakeControls();
+    // Move the window reflection across the lacquer, never the hit targets.
+    if (this.mode !== 'playing' || this.reducedMotion || !('pointerType' in event) || event.pointerType !== 'mouse') return;
+    const offset = Math.round((event.clientX / window.innerWidth - .5) * 10);
+    if (offset === this.reflectionOffset) return;
+    this.reflectionOffset = offset;
+    this.reflection.style.setProperty('--reflection-offset', offset + '%');
   };
 
   private readonly handleFullscreenChange = (): void => {
@@ -848,6 +858,8 @@ export class Controls {
     const text = `${elapsed} / ${total}`;
     if (this.timeReadout.textContent !== text || !this.seekInput.hasAttribute('aria-valuetext')) {
       this.seekInput.setAttribute('aria-valuetext', `${spokenTime(safeTime)} of ${spokenTime(durationSec)}`);
+      // Follow the cooler light before the second song's reply.
+      this.reflection.classList.toggle('is-cool', this.trackId === 'track2' && safeTime < 133);
       this.elapsedReadout.textContent = elapsed;
       this.totalReadout.textContent = ' / ' + total;
     }

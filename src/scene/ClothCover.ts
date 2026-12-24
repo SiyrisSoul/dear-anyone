@@ -138,6 +138,5 @@ export function makeCover(art: THREE.Texture, hdr: boolean) {
   });
   const board = new THREE.Mesh(geometry, material);
   board.name = 'hinged-cloth-case';
-  board.visible = false;
   return board;
 }

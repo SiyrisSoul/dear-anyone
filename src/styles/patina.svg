@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="170" height="150" viewBox="0 0 170 150">
+  <!-- Soft oxidised patches and small abrasions on the metal. -->
+  <filter id="wear" x="0" y="0" width="1" height="1">
+    <feTurbulence type="fractalNoise" baseFrequency=".075 .1" numOctaves="4" stitchTiles="stitch" seed="142" result="stain"/>
+    <feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2" stitchTiles="stitch" seed="4"/>
+    <feComposite in2="stain" operator="arithmetic" k2=".66" k3=".34"/>
+    <feColorMatrix values="0 0 0 0 .39  0 0 0 0 .22  0 0 0 0 .09  0 .97 0 0 -.41"/>
+  </filter>
+  <rect width="170" height="150" filter="url(#wear)"/>
+  <path d="m12 14 4-1m126 81 5 1M39 37l-6 3m64 17 2-1M52 107l-3 1m77-84-11 2m20 115 9-2" stroke="#dabb82" stroke-width=".45" opacity=".26" fill="none"/>
+</svg>

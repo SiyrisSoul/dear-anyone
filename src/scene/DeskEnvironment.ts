@@ -1,8 +1,11 @@
 import * as THREE from 'three';
+import { WINDOW_GLSL } from './shaders/window.glsl';
+import { WindowLight } from './WindowLight';
 import { FOLD_GLSL } from './shaders/fold.glsl';
 // Walnut Veneer 02, Jenelle van Heerden / Poly Haven, CC0.
 // https://polyhaven.com/a/walnut_veneer_02 — 2K diffuse map encoded locally as WebP.
 import walnutUrl from './walnut.webp';
+import walnutPreviewUrl from './walnut-preview.webp?inline';
 
 const DESK_VERTEX_SHADER = /* glsl */ `
 varying vec2 vDesk;
@@ -17,6 +20,7 @@ void main() {
 
 const DESK_FRAGMENT_SHADER = /* glsl */ `
 ${FOLD_GLSL}
+${WINDOW_GLSL}
 uniform float uTurning, uWindowOffset;
 uniform sampler2D uWood;
 uniform float uLoaded;
@@ -96,6 +100,8 @@ void main() {
   vec3 col = pigment * light;
   col += warm * (gloss * (.010 + .037 * sun) + .003*spill);
   col += vec3(.0014,.0035,.0055) * (1. + .68*gloss);
+
+  col *= (1. - .64 * branchShadow(vWorld)) * (1. - .59 * uWindow.y);
 
   // The cover and the open spine have different footprints. Contact stays
   // pinned to the boards while the long shadow follows the sun direction.
@@ -193,8 +199,8 @@ function createFountainPen(disposables: Array<{ dispose: () => void }>): THREE.G
     color: new THREE.Color('#f0c869'),
     emissive: new THREE.Color('#6b4810'),
     emissiveIntensity: 0.64,
-    roughness: 0.27,
-    metalness: 0.96,
+    roughness: 0.395,
+    metalness: 0.91,
   });
   const slitMat = new THREE.MeshBasicMaterial({ color: '#0d0904' });
   disposables.push(matteBlack, satinGrip, brushedBrass, goldNibMat, slitMat);
@@ -510,6 +516,7 @@ function createHighlighter(disposables: Array<{ dispose: () => void }>): THREE.G
 export class DeskEnvironment {
   public readonly group = new THREE.Group();
   public readonly ready: Promise<void>;
+  readonly window = new WindowLight();
   private readonly pen: THREE.Group;
   private readonly marker: THREE.Group;
   private readonly deskMat: THREE.ShaderMaterial;
@@ -522,6 +529,7 @@ export class DeskEnvironment {
       vertexShader: DESK_VERTEX_SHADER,
       fragmentShader: DESK_FRAGMENT_SHADER,
       uniforms: {
+        ...this.window.uniforms,
         uWood: { value: null },
         uLoaded: { value: 0 },
         uTurning: { value: 0 },
@@ -533,28 +541,57 @@ export class DeskEnvironment {
         uTime: { value: 0 },
       },
     });
-    this.ready = new Promise<void>((resolve) => {
-      const texture = new THREE.TextureLoader().load(
-        walnutUrl,
-        () => {
+    const loader = new THREE.TextureLoader();
+    let sharp = false;
+    const surface = (url: string, preview: boolean) => new Promise<void>(resolve => {
+      const texture = loader.load(url, () => {
+        if (!sharp || !preview) {
+          this.deskMat.uniforms.uWood.value = texture;
           this.deskMat.uniforms.uLoaded.value = 1;
-          resolve();
-        },
-        undefined,
-        () => resolve(),
-      );
+          sharp = !preview;
+        }
+        resolve();
+      }, undefined, () => resolve());
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.anisotropy = 4;
-      this.deskMat.uniforms.uWood.value = texture;
       this.disposables.push(texture);
     });
+    this.ready = surface(walnutPreviewUrl, true);
+    void surface(walnutUrl, false);
 
     const desk = new THREE.Mesh(deskGeo, this.deskMat);
     desk.name = 'walnut-desk-plane';
     desk.position.z = DESK_Z;
     this.pen = createFountainPen(this.disposables);
     this.marker = createHighlighter(this.disposables);
+    // The pen and marker cross the same light as the desk. Compress only
+    // bright metal reflections at grazing angles so the nib retains its slit.
+    const materials = new Set<THREE.MeshStandardMaterial>();
+    for (const prop of [this.pen, this.marker]) {
+      prop.traverse(o => {
+        if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial) {
+          materials.add(o.material);
+        }
+      });
+    }
+    for (const material of materials) {
+      material.onBeforeCompile = shader => {
+        Object.assign(shader.uniforms, this.window.uniforms);
+        shader.vertexShader = 'varying vec3 vPropPos;\n' + shader.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n vPropPos = (modelMatrix * vec4(transformed, 1.)).xyz;',
+        );
+        shader.fragmentShader = WINDOW_GLSL + 'varying vec3 vPropPos;\n' + shader.fragmentShader.replace(
+          '#include <opaque_fragment>', /* glsl */ `
+            float bright = max(0., dot(outgoingLight, vec3(.213,.715,.072)) - .29);
+            float shoulder = 1.3 * smoothstep(.0,.27,uWindow.x);
+            outgoingLight *= (1. - .82 * branchShadow(vPropPos)) * (1. - .52 * uWindow.y)
+              / (1. + shoulder * bright);
+            #include <opaque_fragment>`,
+        );
+      };
+    }
     this.group.add(desk, this.pen, this.marker);
     this.disposables.push(deskGeo, this.deskMat);
   }
@@ -590,6 +627,7 @@ export class DeskEnvironment {
   }
 
   public dispose(): void {
+    this.window.dispose();
     for (const item of this.disposables) {
       item.dispose();
     }

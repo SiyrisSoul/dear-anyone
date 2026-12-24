@@ -1,6 +1,6 @@
 import type { TrackId, TrackMeta } from '../types';
 
-export const EP_COVER_URL = '/media/Dear-Anyone.jpg';
+export const EP_COVER_URL = '/media/cover-plate.webp';
 
 export const TRACKS: Record<TrackId, TrackMeta> = {
   track1: {

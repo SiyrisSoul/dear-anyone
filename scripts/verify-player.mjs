@@ -22,7 +22,7 @@ function monitor(page) {
   page.setDefaultTimeout(15_000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => {
-    if (msg.type() === 'error' || /blocked aria-hidden/i.test(msg.text())) errors.push(msg.text());
+    if (msg.type() === 'error' || /blocked aria-hidden|WebGL: INVALID_|GL_INVALID_/i.test(msg.text())) errors.push(msg.text());
   });
 }
 
@@ -43,6 +43,38 @@ const playing = (page, track) => page.waitForFunction(id => {
   const s = window.__DEAR_ANYONE_DEBUG__.getState();
   return !s.paused && s.trackId === id && s.time > 0;
 }, track);
+
+async function slowArtwork(browser, url) {
+  const page = await browser.newPage({ viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true });
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  // WebKit's document.fonts.ready also waits for the document load event.
+  // Deliberately skip it here, since the very images under test defer load.
+  const blocked = [];
+  await page.route(/\/(cover-plate|first-light|arrival|walnut-[^/]+)\.webp$/, async route => {
+    blocked.push(route.request().url());
+    await waiting;
+    await route.continue();
+  });
+  try {
+    monitor(page);
+    await page.goto(url, {waitUntil: 'domcontentloaded'});
+    await page.waitForSelector('.boot-curtain.is-done', {state:'attached'});
+    if (useWebKit) await page.keyboard.press('m');
+    assert.ok(blocked.some(url => url.endsWith('cover-plate.webp')), 'full-size cover is delayed');
+    assert.ok((await state(page)).mode === 'cover', 'the book is closed without external images');
+    // A raycast only hits the cover if the board is actually visible.
+    await page.locator('.journal-stage canvas').tap();
+    await playing(page,'track1');
+    release();
+    await page.waitForLoadState('load');
+    assert.ok((await state(page)).mode === 'playing', 'late artwork never resets playback');
+  } finally {
+    release();
+    await page.close();
+  }
+  console.log('PASS closed journal and playback while external artwork is delayed');
+}
 
 async function arrival(browser, url, mobile) {
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 };
@@ -373,6 +405,7 @@ try {
   console.log(useWebKit ? 'WebKit' : 'Chromium', url);
   await arrival(browser, url, false);
   await arrival(browser, url, true);
+  await slowArtwork(browser, url);
   await keyboard(browser, url);
   await touch(browser, url);
   await endings(browser, url);

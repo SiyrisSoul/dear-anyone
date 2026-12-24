@@ -201,6 +201,33 @@ function pressureMap(ctx: CanvasRenderingContext2D, layout: PageLayout, page: Ly
   ctx.restore();
 }
 
+interface Leaf {
+  layout: PageLayout;
+  color: THREE.CanvasTexture;
+}
+
+interface WrittenLeaf extends Leaf {
+  paper: THREE.CanvasTexture;
+  travel: StrokeTime;
+  traceStrokes: boolean;
+  line: number;
+  warmed: boolean;
+}
+
+/** Dispose both the GL allocation and the backing store. On a fast scrub,
+ * waiting for the browser to collect several large canvases can exhaust it. */
+function release(texture?: THREE.CanvasTexture): void {
+  if (!texture) return;
+  texture.dispose();
+  texture.image.width = 0;
+}
+
+function disposeLeaf(leaf?: WrittenLeaf): void {
+  release(leaf?.color);
+  release(leaf?.paper);
+  leaf?.travel.texture.dispose();
+}
+
 export class PageTextureRenderer {
   public fontsFailed = false;
   private forceFallback = false;
@@ -209,14 +236,14 @@ export class PageTextureRenderer {
   private measureCanvas: HTMLCanvasElement;
   private measureCtx: CanvasRenderingContext2D;
 
-  private colorCanvas: HTMLCanvasElement;
-  private colorCtx: CanvasRenderingContext2D;
-  private colorTexture: THREE.CanvasTexture;
-
-  /** Clean stationery behind the writing hand on the active page. */
-  private paperCtx: CanvasRenderingContext2D;
-  public paperTexture: THREE.CanvasTexture;
-  readonly travel = new StrokeTime();
+  // At most four full-resolution images: this page, the turned leaf, the
+  // plain sheet under the burn, and the one being written for the next turn.
+  private active?: WrittenLeaf;
+  private preparing?: WrittenLeaf;
+  private outgoing?: Leaf;
+  private under?: Leaf;
+  get paperTexture(): THREE.CanvasTexture { return this.active!.paper; }
+  get travel(): StrokeTime { return this.active!.travel; }
   readonly impression = new THREE.CanvasTexture(createOffscreenCanvas(1024, 1024));
 
   private protectCanvas: HTMLCanvasElement;
@@ -224,8 +251,6 @@ export class PageTextureRenderer {
   private protectTexture: THREE.CanvasTexture;
 
   private layoutCache = new Map<string, PageLayout>();
-  private underSheetCache = new Map<string, THREE.CanvasTexture>();
-  private lastRenderKey = '';
   private lastProtectKey = '';
   private outgoingProtect: THREE.CanvasTexture | null = null;
   private lastLayout: PageLayout | null = null;
@@ -240,20 +265,6 @@ export class PageTextureRenderer {
       throw new Error('Could not initialize 2D measurement context for PageTextureRenderer');
     }
     this.measureCtx = mCtx;
-
-    this.colorCanvas = createOffscreenCanvas(1024, 1024);
-    const cCtx = this.colorCanvas.getContext('2d');
-    if (!cCtx) {
-      throw new Error('Could not initialize 2D color context for PageTextureRenderer');
-    }
-    this.colorCtx = cCtx;
-
-    this.colorTexture = pageTexture(this.colorCanvas);
-
-    const paper = createOffscreenCanvas(1, 1).getContext('2d');
-    if (!paper) throw new Error('Could not initialize un-inked paper for PageTextureRenderer');
-    this.paperCtx = paper;
-    this.paperTexture = pageTexture(paper.canvas);
 
     this.protectCanvas = createOffscreenCanvas(PROTECT_SIZE, PROTECT_SIZE);
     const pCtx = this.protectCanvas.getContext('2d');
@@ -319,11 +330,14 @@ export class PageTextureRenderer {
   }
 
   public invalidate(): void {
-    for (const tex of this.underSheetCache.values()) tex.dispose();
+    disposeLeaf(this.active);
+    disposeLeaf(this.preparing);
+    release(this.under?.color);
+    release(this.outgoing?.color);
+    this.active = this.preparing = this.outgoing = this.under = undefined;
     this.layoutCache.clear();
-    this.underSheetCache.clear();
+    this.lastLayout = null;
     this.lastProtectKey = '';
-    this.lastRenderKey = '';
   }
 
   public getLayout(
@@ -336,10 +350,16 @@ export class PageTextureRenderer {
     const cached = this.layoutCache.get(key);
     if (cached) return cached;
     const layout = fitPage(this.measureCtx, page, pageKey, widthPx, heightPx, viewportWidth, fontsFailed, getFontSpec);
-    // Keep layout cache bounded (LRU-like eviction)
-    if (this.layoutCache.size > 16) {
-      const oldest = this.layoutCache.keys().next().value;
-      if (oldest !== undefined) this.layoutCache.delete(oldest);
+    // A leaf's layout is its paint identity. Evicting an on-screen layout
+    // during a distant seek would cause a second handoff one frame later
+    // and release the canvas still attached to the turning page.
+    if (this.layoutCache.size >= 16) {
+      for (const [id, value] of this.layoutCache) {
+        if (value === this.active?.layout || value === this.outgoing?.layout ||
+            value === this.preparing?.layout || value === this.under?.layout) continue;
+        this.layoutCache.delete(id);
+        break;
+      }
     }
     this.layoutCache.set(key, layout);
     return layout;
@@ -373,47 +393,34 @@ export class PageTextureRenderer {
       this.protectTexture.needsUpdate = true;
       this.lastProtectKey = protectKey;
     }
-    const dirtyKey = [layout.pageKey, w, h, viewportWidth, layout.fontsFailed].join('|');
-    if (
-      dirtyKey === this.lastRenderKey &&
-      this.colorCanvas.width === w &&
-      this.colorCanvas.height === h
-    ) {
-      return {
-        updated: false,
-        colorTexture: this.colorTexture,
-        protectTexture: this.protectTexture,
-        minLyricCssPx: layout.minLyricCssPx,
-        renderCount: this.renderCount,
-        layout,
-      };
-    }
+    const updated = this.active?.layout !== layout;
+    if (updated) {
+      // The old page is already painted and on the GPU. A turn changes only
+      // the marker and the burn mask on it, so hand its texture to the verso.
+      release(this.outgoing?.color);
+      this.outgoing = this.active && { layout: this.active.layout, color: this.active.color };
+      release(this.active?.paper);
+      this.active?.travel.texture.dispose();
 
-    if (this.colorCanvas.width !== w || this.colorCanvas.height !== h) {
-      this.colorCanvas.width = w;
-      this.colorCanvas.height = h;
-      this.colorTexture.dispose();
-      this.colorTexture = pageTexture(this.colorCanvas);
+      if (this.preparing?.layout !== layout) {
+        disposeLeaf(this.preparing);
+        this.preparing = this.startLeaf(page, layout, qualityTier);
+      }
+      this.active = this.preparing;
+      this.preparing = undefined;
+      // Also covers direct jumps, reflow, and a seek into an unfinished sheet.
+      while (this.active.line < layout.visualLines.length) this.addLine(this.active);
+      if (page.trackId === 'track1' && (page.pageIndex === 0 || (page.displayEnd_s >= 121 && page.displayStart_s <= 147))) {
+        const paper = this.impression.image.getContext('2d');
+        if (paper) pressureMap(paper, layout, page);
+        this.impression.needsUpdate = true;
+      }
+      this.renderCount++;
     }
-
-    const aniso = getAnisotropy(qualityTier);
-    if (this.colorTexture.anisotropy !== aniso) {
-      this.colorTexture.anisotropy = aniso;
-    }
-
-    if (page.trackId === 'track1' && (page.pageIndex === 0 || (page.displayEnd_s >= 121 && page.displayStart_s <= 147))) {
-      const paper = this.impression.image.getContext('2d');
-      if (paper) pressureMap(paper, layout, page);
-      this.impression.needsUpdate = true;
-    }
-    this.drawPageColor(this.colorCtx, layout, page);
-    this.colorTexture.needsUpdate = true;
-    this.lastRenderKey = dirtyKey;
-    this.renderCount++;
 
     return {
-      updated: true,
-      colorTexture: this.colorTexture,
+      updated,
+      colorTexture: this.active!.color,
       protectTexture: this.protectTexture,
       minLyricCssPx: layout.minLyricCssPx,
       renderCount: this.renderCount,
@@ -421,12 +428,38 @@ export class PageTextureRenderer {
     };
   }
 
-  private drawPageColor(
-    ctx: CanvasRenderingContext2D,
-    layout: PageLayout,
-    page: LyricPage,
-  ): void {
+  /** Share the work between animation frames. Never mutate any texture
+   * sampled by the current frame and never queue callbacks beyond a seek. */
+  public prepareTurn(page: LyricPage, tier: QualityTier, upload: (texture: THREE.Texture) => void): void {
+    // The uninked sheet already uses the exact next page's measurements.
+    const layout = this.under?.layout;
+    if (!layout || layout.pageKey !== this.getPageCacheKey(page)) return;
+    const leaf = this.preparing;
+    if (leaf?.layout !== layout) {
+      disposeLeaf(leaf);
+      this.preparing = this.startLeaf(page, layout, tier);
+    } else if (leaf.line < layout.visualLines.length) {
+      this.addLine(leaf);
+    } else if (!leaf.warmed) {
+      upload(leaf.color);
+      leaf.warmed = true;
+    }
+  }
+
+  private startLeaf(page: LyricPage, layout: PageLayout, tier: QualityTier): WrittenLeaf {
+    const color = this.stationery(page, layout, tier);
+    // Capture just the rules and heading for the moving ink reveal.
+    const canvas = createOffscreenCanvas(Math.round(layout.widthPx * .65), Math.round(layout.heightPx * .65));
+    canvas.getContext('2d')!.drawImage(color.image, 0, 0, canvas.width, canvas.height);
+    const travel = new StrokeTime();
+    const traceStrokes = travel.begin(layout);
+    return { layout, color, paper: pageTexture(canvas), travel, traceStrokes, line: 0, warmed: false };
+  }
+
+  private stationery(page: LyricPage, layout: PageLayout, tier: QualityTier): THREE.CanvasTexture {
     const { widthPx: w, heightPx: h } = layout;
+    const canvas = createOffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d')!;
 
     // 1. Cached warm handmade cotton/linen paper base
     const basePaper = getPaperBaseCanvas();
@@ -455,22 +488,18 @@ export class PageTextureRenderer {
       ctx.restore();
     }
 
-    // Copy the rules, heading and debossing just before ink goes down. A
-    // turning page has its own canvas and must never replace the current
-    // page's clean stationery. Cached frames skip both layers together.
-    if (ctx === this.colorCtx) {
-      const canvas = this.paperCtx.canvas;
-      const width = Math.round(w * .65), height = Math.round(h * .65);
-      if (canvas.width !== width || canvas.height !== height) {
-        this.paperTexture.dispose();
-        canvas.width = width;
-        canvas.height = height;
-        this.paperTexture = pageTexture(canvas);
-      }
-      this.paperCtx.drawImage(ctx.canvas, 0, 0, width, height);
-      this.paperTexture.needsUpdate = true;
-    }
+    const color = pageTexture(canvas);
+    color.anisotropy = getAnisotropy(tier);
+    return color;
+  }
 
+  private addLine(leaf: WrittenLeaf): void {
+    const { layout, color, travel } = leaf;
+    this.inkLine(color.image.getContext('2d')!, layout, leaf.line++, leaf.traceStrokes ? travel : undefined);
+  }
+
+  private inkLine(ctx: CanvasRenderingContext2D, layout: PageLayout, line: number, travel?: StrokeTime) {
+    const w = layout.widthPx;
     // The salutation follows the same slant as the cover lettering. Keep
     // the rules horizontal. The moving pigment uses this exact transform.
     ctx.save();
@@ -479,9 +508,7 @@ export class PageTextureRenderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    const travel = ctx === this.colorCtx && this.travel.begin(layout) ? this.travel : undefined;
-    for (const line of layout.visualLines) writeLine(ctx, line, layout.fontsFailed, travel);
-
+    writeLine(ctx, layout.visualLines[line], layout.fontsFailed, travel);
     ctx.restore();
   }
 
@@ -531,7 +558,7 @@ export class PageTextureRenderer {
 
   /**
    * Renders the clean un-highlighted ruled next sheet seen underneath a burning corner.
-   * Cached cleanly with bounded LRU eviction & GPU disposal.
+   * Only one is ever on screen. Retire it when the underlying leaf changes.
    */
   public renderUnderSheet(
     page: LyricPage,
@@ -543,16 +570,9 @@ export class PageTextureRenderer {
   ): THREE.CanvasTexture {
     const w = Math.max(256, Math.round(widthPx));
     const h = Math.max(256, Math.round(heightPx));
-    const pageKey = this.getPageCacheKey(page);
-    const cacheKey = `${pageKey}:${w}x${h}:vw${Math.round(viewportWidth)}:${qualityTier}`;
-
-    const cached = this.underSheetCache.get(cacheKey);
-    if (cached) {
-      // Touch for LRU ordering
-      this.underSheetCache.delete(cacheKey);
-      this.underSheetCache.set(cacheKey, cached);
-      return cached;
-    }
+    const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
+    if (this.under?.layout === layout) return this.under.color;
+    release(this.under?.color);
 
     const canvas = createOffscreenCanvas(w, h);
     const ctx = canvas.getContext('2d');
@@ -560,7 +580,6 @@ export class PageTextureRenderer {
       const basePaper = getPaperBaseCanvas();
       ctx.drawImage(basePaper, 0, 0, w, h);
 
-      const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
       drawRuledLines(ctx, {
         width: w,
         height: h,
@@ -574,27 +593,10 @@ export class PageTextureRenderer {
       drawEmbossedOpeningLoops(ctx, w, h, 0.32, page.burnSeed + 2.1);
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.flipY = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.generateMipmaps = true;
-    tex.anisotropy = getAnisotropy(qualityTier);
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.needsUpdate = true;
-
-    this.underSheetCache.set(cacheKey, tex);
-    while (this.underSheetCache.size > 3) {
-      const oldestKey = this.underSheetCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      const oldTex = this.underSheetCache.get(oldestKey);
-      oldTex?.dispose();
-      this.underSheetCache.delete(oldestKey);
-    }
-
-    return tex;
+    const color = pageTexture(canvas);
+    color.anisotropy = getAnisotropy(qualityTier);
+    this.under = { layout, color };
+    return color;
   }
 
   /**
@@ -612,7 +614,6 @@ export class PageTextureRenderer {
   ): { colorTexture: THREE.CanvasTexture; protectTexture: THREE.CanvasTexture } {
     const w = Math.max(256, Math.round(widthPx));
     const h = Math.max(256, Math.round(heightPx));
-    const pageKey = this.getPageCacheKey(page);
     const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
     if (!this.outgoingProtect) {
       this.outgoingProtect = new THREE.CanvasTexture(createOffscreenCanvas(PROTECT_SIZE, PROTECT_SIZE));
@@ -621,46 +622,19 @@ export class PageTextureRenderer {
     }
     this.drawProtectMask(this.outgoingProtect.image.getContext('2d')!, layout, trackTime);
     this.outgoingProtect.needsUpdate = true;
-    const cacheKey = `out:${pageKey}:${w}x${h}:vw${Math.round(viewportWidth)}:${qualityTier}:${this.fontsFailed ? 'fb' : 'ok'}`;
-
-    const cached = this.underSheetCache.get(cacheKey);
-    if (cached) {
-      this.underSheetCache.delete(cacheKey);
-      this.underSheetCache.set(cacheKey, cached);
-      return { colorTexture: cached, protectTexture: this.outgoingProtect };
+    if (this.outgoing?.layout !== layout) {
+      // A direct jump can require a verso the listener has never seen.
+      release(this.outgoing?.color);
+      const color = this.stationery(page, layout, qualityTier);
+      const ctx = color.image.getContext('2d')!;
+      for (let i = 0; i < layout.visualLines.length; i++) this.inkLine(ctx, layout, i);
+      this.outgoing = { layout, color };
     }
-
-    const canvas = createOffscreenCanvas(w, h);
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      this.drawPageColor(ctx, layout, page);
-    }
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.flipY = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.generateMipmaps = true;
-    tex.anisotropy = getAnisotropy(qualityTier);
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.needsUpdate = true;
-
-    this.underSheetCache.set(cacheKey, tex);
-    while (this.underSheetCache.size > 6) {
-      const oldestKey = this.underSheetCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      const oldTex = this.underSheetCache.get(oldestKey);
-      oldTex?.dispose();
-      this.underSheetCache.delete(oldestKey);
-    }
-
-    return { colorTexture: tex, protectTexture: this.outgoingProtect };
+    return { colorTexture: this.outgoing.color, protectTexture: this.outgoingProtect };
   }
 
   public getColorTexture(): THREE.CanvasTexture {
-    return this.colorTexture;
+    return this.active!.color;
   }
 
   public getProtectTexture(): THREE.CanvasTexture {
@@ -680,19 +654,10 @@ export class PageTextureRenderer {
   }
 
   public dispose(): void {
-    this.colorTexture.dispose();
-    this.paperTexture.dispose();
+    this.invalidate();
     this.protectTexture.dispose();
-    this.travel.texture.dispose();
     this.impression.dispose();
-    for (const tex of this.underSheetCache.values()) {
-      tex.dispose();
-    }
-    this.underSheetCache.clear();
-    this.layoutCache.clear();
     this.outgoingProtect?.dispose();
     clearPaperGrainCaches();
-    this.lastRenderKey = '';
-    this.lastLayout = null;
   }
 }
