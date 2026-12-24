@@ -1,5 +1,6 @@
 import type { PageLayout } from '../canvas/PageTextureRenderer';
 import type { LyricPage } from '../types';
+import { isGlassDetail } from './CameraBeats';
 
 function clamp(x: number) {
   return Math.max(0, Math.min(1, x));
@@ -18,6 +19,7 @@ export function layInk(
   // lead so the answer is never on the paper during the preceding silence.
   if (page.layoutStyle === 'cover-align') return;
 
+  const glass = isGlassDetail(page);
   const rows = layout.visualLines;
   for (let i = 0; i < rows.length && i < ink.length; ++i) {
     const row = rows[i];
@@ -25,7 +27,7 @@ export function layInk(
     const finalQuestion = question && i > 0 && row.start_s > 249;
     const afterPlea = quiet && i > 0 && page.start_s > 90 && page.start_s < 92;
     const restrained = reply || finalQuestion || afterPlea;
-    if (!opening && !spoken && !question && !quiet && i < 2) continue;
+    if (!opening && !spoken && !question && !quiet && (glass ? row.lineIndex === page.lines[0].lineIndex : i < 2)) continue;
     if (reduced) {
       if ((spoken || question || quiet) && t < row.start_s - (restrained ? .08 : .8)) ink[i] = -.2;
       continue;

@@ -1,3 +1,4 @@
+import { STOCK_LIGHT_GLSL } from './stockLight.glsl';
 import { DEW_GLSL } from './dew.glsl';
 import { MARKER_GLSL } from './marker.glsl';
 import { FOLD_GLSL } from './fold.glsl';
@@ -11,6 +12,8 @@ uniform sampler2D uPageTex;
 ${DEW_GLSL}
 
 uniform sampler2D uProtectTex;
+uniform sampler2D uPreviousMask;
+uniform vec4 uPreviousBurn;
 uniform sampler2D uBlankTex;
 uniform sampler2D uStrokeTime;
 uniform sampler2D uImpression;
@@ -58,6 +61,8 @@ vec2 safeNormalize2(vec2 v, vec2 fallback) {
   float l = length(v);
   return (l > 1e-5) ? (v / l) : fallback;
 }
+
+${STOCK_LIGHT_GLSL}
 
 void main() {
   vec2 uv = clamp(vUv, 0.0, 1.0);
@@ -293,6 +298,14 @@ void main() {
     col *= turnDim;
   }
 
+  if (gl_FrontFacing && uPreviousBurn.x > .001 && uIncomingTurnShadow < .254) {
+    // The outgoing surface still occludes the ink below. Start from the
+    // very same paper lighting through its hole, even on progress zero.
+    float lift = smoothstep(.008, .254, uIncomingTurnShadow);
+    vec3 paper = texture2D(uBlankTex, uv).rgb;
+    vec3 below = stockLight(uv, paper, uPreviousMask, uPreviousBurn);
+    col = mix(below, col, lift);
+  }
   gl_FragColor = vec4(col, 1.0);
   if (uHdrPipeline < 0.5) {
     #include <tonemapping_fragment>

@@ -62,6 +62,19 @@ function stamp(letter: string) {
       const d = (a - t * s.dx) ** 2 + (b - t * s.dy) ** 2 + order * .32;
       if (d < best) { best = d; time = order; }
     }
+    const u = x / (side - 1), v = y / (side - 1);
+    // A long descender can fold back into the adjacent glyph's box.
+    // Follow the downstroke below the line before returning up the loop.
+    if (letter === 'y') {
+      const tail = (v - .44) / .56;
+      time = v <= .44
+        ? .04 + .40 * Math.min(1, u / .88) + .065 * v
+        : .46 + .42 * tail + .08 * Math.max(0, .76 - .47 * tail - u);
+    } else if (letter === 't') {
+      const stem = .545 - .108 * v;
+      time = Math.abs(u - stem) < .18 || v < .266 || v > .69
+        ? .63 * v : .69 + .29 * u;
+    }
     result[y * side + x] = time;
   }
   stamps.set(letter, result);
@@ -122,6 +135,9 @@ export class StrokeTime {
         const u = (m.d * xRel - m.c * yRel) / det - left;
         const v = (m.a * yRel - m.b * xRel) / det - top;
         if (u < -.035 * em || u > width + .035 * em || v < -.035 * em || v > height + .035 * em) continue;
+        // Preserve the actual ink of overhanging loops in the last letter.
+        // Only unassigned paper should inherit the timing of side bearings.
+        if (this.bytes[base + x] !== 128 && (u < 0 || v < 0 || v > height || u > width)) continue;
         const sx = Math.min(n, Math.max(0, Math.round(u * n / width)));
         const sy = Math.min(n, Math.max(0, Math.round(v * n / height)));
         const at = start + advance * map[sy * side + sx];

@@ -211,6 +211,8 @@ export interface CueState {
   isFinalSilence: boolean;
   /** True when the page should display quiet restrained framing (Track 2 darkest passage) */
   isQuietPassage: boolean;
+  /** Match the angle change to the sheet boundary after layout and calibration. */
+  glassDetail: boolean;
 }
 
 export interface PageRenderParams {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LyricPage, TrackId } from '../types';
 import { computeCueState } from './CueDirector';
+import { cameraBeat } from './CameraBeats';
 
 function makeDummyPage(
   trackId: TrackId,
@@ -26,6 +27,20 @@ function makeDummyPage(
 }
 
 describe('CueDirector', () => {
+  it('cuts on the glass lyric and eases out without changing the reduced-motion view', () => {
+    const page = makeDummyPage('track2', 14, 174.996, 188.8);
+    const shot = (time: number, reduced = false) =>
+      cameraBeat(computeCueState('track2', time, page, .4, reduced), 1, 2);
+    expect(shot(175).pitch).toBeGreaterThan(.5);
+    expect(shot(176.5).focus).toBe(1);
+    expect(shot(178.5).approach).toBeLessThan(shot(176.5).approach);
+    expect(shot(180).pitch).toBe(0);
+    expect(shot(176.5, true).focus).toBe(0);
+    expect(shot(176.5, true).approach).toBe(0);
+    const outgoing = makeDummyPage('track2', 13, 162, 174.92);
+    expect(computeCueState('track2',174.91,outgoing,0,false).glassDetail).toBe(false);
+  });
+
   it('cools the quiet passage, then warms the answer and settles at the final question', () => {
     const t2 = makeDummyPage('track2', 4, 65, 100);
     const quiet = computeCueState('track2', 78, t2, 0, false);

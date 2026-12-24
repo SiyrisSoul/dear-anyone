@@ -131,6 +131,8 @@ function createPageMaterial(
       uPressure: { value: 0 },
       uTitleArt: { value: pageGeoUniforms.pageTex },
       uPlate: { value: new THREE.Vector2() },
+      uPreviousMask: { value: pageGeoUniforms.protectTex },
+      uPreviousBurn: { value: new THREE.Vector4(0,0,0,0) },
       uReply: { value: 0 },
       uProtectTex: { value: pageGeoUniforms.protectTex },
       uBurn: { value: 0 },
@@ -248,6 +250,7 @@ export class JournalScene {
   private activeColorTex: THREE.Texture | null = null;
   private activeProtectTex: THREE.Texture | null = null;
   private underColorTex: THREE.Texture | null = null;
+  private previousEmber = 0;
   private outgoingColorTex: THREE.Texture | null = null;
   private outgoingProtectTex: THREE.Texture | null = null;
 
@@ -610,12 +613,24 @@ export class JournalScene {
     const px = this.viewportHeight * .5 * this.camera.projectionMatrix.elements[5] / -point.z;
     point.applyMatrix4(this.camera.projectionMatrix);
     const scale = px * group.scale.x;
-    return {
-      x: this.viewportWidth * .5 * (1 + point.x),
-      y: this.viewportHeight * .5 * (1 - point.y),
-      width: Math.max(44, scale * (card ? CARD_SIZE.sleeveWidth : .62)),
-      height: Math.max(44, scale * (card ? CARD_SIZE.sleeveHeight : .62)),
-    };
+    const x = this.viewportWidth * .5 * (1 + point.x);
+    const y = this.viewportHeight * .5 * (1 - point.y);
+    if (!card) {
+      const size = Math.max(44, scale * .62);
+      return { x, y, width: size, height: size };
+    }
+    // When the sleeve runs off the edge of a close shot, pin the loupe
+    // to its visible corner. Keep the entire hit area above the controls.
+    const { right, controls } = this.framing.insets;
+    const dx = scale * CARD_SIZE.sleeveWidth * .5;
+    const dy = scale * CARD_SIZE.sleeveHeight * .5;
+    const edge = Math.min(x + dx, this.viewportWidth - right - 4);
+    const bottom = Math.min(y + dy, this.viewportHeight - controls - 14);
+    const width = Math.max(44, edge - x + dx);
+    // The metal rim overhangs the card by 9px. Include the entire rim
+    // in the button, even where its lower edge lies outside the sleeve.
+    const height = Math.max(44, bottom - y + dy + 10);
+    return { x: edge - width * .5, y: bottom + 10 - height * .5, width, height };
   }
 
   public isTurtleCardVisible(): boolean {
@@ -680,7 +695,9 @@ export class JournalScene {
     burnAmount: number,
     edgeBurnAmount: number,
     shortReply = false,
+    ember = 0,
   ): void {
+    this.previousEmber = ember;
     const u = this.turningOutMat.uniforms;
     u.uReply.value = shortReply ? 2 : 0;
     if (colorTex !== this.outgoingColorTex) {
@@ -824,7 +841,7 @@ export class JournalScene {
     // max-dimension coordinates so one still matches the lens at every aspect.
     const distance = lerp(8.9 / (1 + approach), 3.37, entry);
     const pitch = lerp(tilt + (beat?.pitch ?? 0) * weight, .583, entry);
-    const azimuth = lerp((.44 + offsetX) / 8.9, -.246, entry);
+    const azimuth = lerp((.44 + offsetX) / 8.9 + (beat?.angle ?? 0) * weight, -.246, entry);
     this.camera.position.set(
       focusX + azimuth * distance,
       focusY - Math.sin(pitch) * distance,
@@ -998,6 +1015,9 @@ export class JournalScene {
     older.uCool.value = blueHour;
 
     // Active sheet ALWAYS sits rock-solid flat (uTurnProgress = 0)
+    activeU.uPreviousMask.value = outU.uProtectTex.value;
+    activeU.uPreviousBurn.value.set(hasOutgoing ? outU.uBurn.value : 0,
+      outU.uEdgeBurn.value, outU.uBurnSeed.value, this.previousEmber);
     activeU.uBurn.value = cueState.burnAmount;
     activeU.uEdgeBurn.value = cueState.edgeBurnAmount;
     activeU.uEmberIntensity.value = effEmber;
@@ -1029,7 +1049,7 @@ export class JournalScene {
     outU.uCoverAlignBlend.value = cueState.coverAlignBlend;
     outU.uTwinFlameWarmth.value = cueState.twinFlameWarmth;
     outU.uAudioEnergy.value = scaledAudio;
-    outU.uEmberIntensity.value = effEmber * 0.65 * (1 - turnOutProg);
+    outU.uEmberIntensity.value = hasOutgoing ? this.previousEmber * (1 - turnOutProg) : 0;
     outU.uLightDir.value.set(lightDirX, lightDirY);
     outU.uTurtleVis.value = 0.0;
 

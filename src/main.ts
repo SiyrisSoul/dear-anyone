@@ -722,6 +722,7 @@ async function bootstrap(): Promise<void> {
             outCue.burnAmount,
             outCue.edgeBurnAmount,
             trackId === 'track2' && outPage.displayEnd_s >= 155.8,
+            outCue.emberIntensity,
           );
           lastOutgoingPageKey = outKey;
         }

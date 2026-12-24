@@ -43,6 +43,7 @@ async function run() {
       executablePath: CHROME_PATH,
       headless: true,
       args: [
+        '--mute-audio',
         '--use-gl=angle',
         ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
         '--enable-webgl',
@@ -141,6 +142,31 @@ async function run() {
       detail: { turtleCardVisible: t1CardCheck.turtleCardVisible },
     });
 
+    // Compare what the lens actually sees inside the burnt corner. A change
+    // of material as the leaf starts moving used to flash here for one frame.
+    const holeLight = [];
+    for (const t of [184.965, 185.0, 185.04]) {
+      await page.evaluate(t => window.__DEAR_ANYONE_DEBUG__.seekTo(t), t);
+      await waitFrames(page, 4);
+      const section = await page.screenshot({ clip: { x: 926, y: 532, width: 57, height: 60 }, scale: 'css' });
+      const light = await page.evaluate(async bytes => {
+        const img = await createImageBitmap(new Blob([new Uint8Array(bytes)], {type: 'image/png'}));
+        const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, img.width, img.height).data;
+        img.close();
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) sum += data[i] * .213 + data[i+1] * .715 + data[i+2] * .072;
+        return Math.round(4 * sum / data.length);
+      }, Array.from(section));
+      holeLight.push(light);
+    }
+    checks.push({
+      name: 't1_consistent_light_through_burnt_corner',
+      ok: Math.min(...holeLight) > 12 && Math.max(...holeLight) - Math.min(...holeLight) < 22,
+      detail: holeLight,
+    });
+
     // 5. Track 2 4K/5K widescreen shot (2560x1440 @ 2x DPR -> 5120x2880!)
     const ctx4k = await browser.newContext({
       viewport: { width: 2560, height: 1440 },
@@ -179,6 +205,20 @@ async function run() {
       name: 't2_keepsakes_stay_on_backing_sheet',
       ok: turns.some(t => t.turn > .1 && t.turn < .9) && turns.every(t => t.lift === 0 && t.card),
       detail: turns,
+    });
+
+    // The glass close-up follows the page cut. Holds and seeks agree.
+    const detail = [];
+    for (const t of [174.88, 174.99, 176.55, 174.88]) {
+      await page.evaluate(t => window.__DEAR_ANYONE_DEBUG__.seekTo(t), t);
+      await waitFrames(page, 3);
+      const cue = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState().cueState);
+      detail.push(cue.glassDetail);
+      if (t === 176.55) await page.screenshot({path: path.join(STILLS_DIR, '06b-t2-glass-insert.png')});
+    }
+    checks.push({
+      name: 't2_glass_closeup_on_lyric_boundary',
+      ok: detail.join() === 'false,true,true,false', detail,
     });
 
     // 7. Track 2 final answer ("I love you, too.", dead ember, green Teeny Turtle resting peacefully)
@@ -224,6 +264,29 @@ async function run() {
     await mPage.setViewportSize({ width: 844, height: 390 });
     await waitFrames(mPage, 6);
     await mPage.screenshot({ path: path.join(STILLS_DIR, '09-mobile-landscape-844.png') });
+
+    // Follow the sleeve's visible corner even when the camera crops the
+    // right edge of the book. A real tap on the loupe must open the card.
+    const loupe = [];
+    for (const [width,height] of [[320,568],[390,844],[568,320],[844,390]]) {
+      await mPage.setViewportSize({width,height});
+      await mPage.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2',176.55));
+      await waitFrames(mPage,6);
+      const target = mPage.locator('.keepsake-card');
+      const area = await target.boundingBox();
+      const badge = await target.locator('svg').boundingBox();
+      const bar = await mPage.locator('.controls-bar').boundingBox();
+      const clear = area.width >= 44 && area.height >= 44 &&
+        badge.x + badge.width <= width && badge.y + badge.height <= bar.y;
+      // The lower rim used to sit outside the button despite looking tappable.
+      await mPage.touchscreen.tap(badge.x + badge.width / 2, badge.y + badge.height - 4);
+      const opened = await mPage.locator('.keepsake-inspection[open]').isVisible();
+      if (opened) await mPage.locator('.keepsake-close').tap();
+      loupe.push({width, height, clear, opened});
+    }
+    checks.push({
+      name: 't2_card_loupe_visible_and_tappable', ok: loupe.every(l => l.clear && l.opened), detail: loupe,
+    });
 
     // Static fallback check
     const staticRes = await page.goto(`${BASE_URL}/static.html`, { waitUntil: 'networkidle' });

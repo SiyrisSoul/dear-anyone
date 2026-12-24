@@ -21,7 +21,7 @@ float foldShadow(float t, vec2 uv) {
   float sweep = 1. - smoothstep(.018,.177,gap);
   float contact = 1. - smoothstep(-.006,.066,gap);
   float release = 1. - smoothstep(.55,.755,t);
-  return sweep * (.54 + .35 * contact) * release;
+  return sweep * (.54 + .35 * contact) * release * smoothstep(.0,.066,t);
 }
 float flapShadow(float t, vec2 uv) {
   float axis = bendAxis(t,uv.y);

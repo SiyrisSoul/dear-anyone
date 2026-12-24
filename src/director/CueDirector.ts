@@ -1,4 +1,5 @@
 import { TRACKS } from '../data/tracks';
+import { isGlassDetail } from './CameraBeats';
 import type { CameraTarget, CueState, LyricPage, TrackId, TurtlePosOffset } from '../types';
 
 export const TURN_DURATION_S = 1.15;
@@ -132,7 +133,7 @@ function computeTrack1CueState(
         smokeIntensity = reducedMotion ? 0 : lerp(0.18, 0.32, sheetProgress);
       }
     }
-  } else if (page.start_s < 188 && page.layoutStyle !== 'spaced' && !isSparseFinal) {
+  } else if (page.layoutStyle !== 'spaced' && !isSparseFinal) {
     // Bridge burn climbs strictly monotonically (pageIndex 9 holds "I kept my word enough for two").
     const bridgeBurn = computeTrack1BridgeBurn(t);
     burnAmount = page.start_s < 155.2 ? Math.max(sheetProgress * 0.16, bridgeBurn) : bridgeBurn;
@@ -262,6 +263,7 @@ function computeTrack1CueState(
     teardropAlpha: clamp01(teardropAlpha),
     isFinalSilence,
     isQuietPassage: false,
+    glassDetail: false,
   };
 }
 
@@ -500,6 +502,7 @@ function computeTrack2CueState(
     teardropAlpha: 0,
     isFinalSilence,
     isQuietPassage,
+    glassDetail: !reducedMotion && isGlassDetail(page),
   };
 }
 

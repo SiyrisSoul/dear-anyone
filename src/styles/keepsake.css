@@ -21,13 +21,15 @@
   width: clamp(23px, 3.3vmin, 30px);
   height: auto;
   padding: 4px;
-  bottom: -9px;
+  bottom: 1px;
   right: 2px;
   border-radius: 50%;
   color: var(--parchment);
-  background: #0b2425ed;
-  border: 1px solid #f8dfa777;
-  box-shadow: 0 2px 7px #04091277;
+  background:
+    radial-gradient(circle closest-side at 50% 50%, #112e2a 48%, #081817 77%, #0000 84%),
+    var(--knob);
+  border: 1px solid #523717;
+  box-shadow: var(--key-shadow), -2px 4px 7px #10090788;
   transition: scale .2s, color .2s;
 }
 .keepsake-card:hover svg, .keepsake-card:focus-visible svg { scale: 1.1; color: var(--brass); }

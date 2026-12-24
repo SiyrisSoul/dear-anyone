@@ -407,8 +407,12 @@ function createSleeveMaterial(height: THREE.Texture): THREE.ShaderMaterial {
                      vec3(.59,.78,1.)*(bounce*.89);
         float varSeal = .74+.14*sin(uv.y*32.+uv.x*16.)+.12*sin(uv.x*61.-uv.y*13.);
         float seal = (selvedge*.091+rail*.24+.11*press)*varSeal;
-        float mask = max(shine.r,max(shine.g,shine.b));
+        // A flat patch only reflects a fraction of the room. Let the
+        // creased ridges, rather than the whole sheet, catch hard glints.
         float wrinkled = smoothstep(.008,.13,length(slope));
+        float hot = max(shine.r,max(shine.g,shine.b));
+        shine *= mix(.205,1.,max(selvedge,wrinkled)) / (1.+.16*hot);
+        float mask = max(shine.r,max(shine.g,shine.b));
         float alpha = .016+seal+wrinkled*.047+min(.39, mask*.13) + fresnel*.33;
         vec3 col = vec3(.47,.44,.39)+seal*vec3(.72,.73,.68)+shine*.28;
         gl_FragColor=vec4(col,clamp(alpha*uWeight,0.,.84));

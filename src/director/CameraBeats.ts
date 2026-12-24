@@ -1,5 +1,11 @@
 import { MathUtils } from 'three';
-import type { CueState } from '../types';
+import type { CueState, LyricPage } from '../types';
+
+/** Cut with the new leaf, including when the previous stanza wraps on a
+ * narrow page. The first word of the glass line starts at 174.996 s. */
+export function isGlassDetail(page: LyricPage) {
+  return page.trackId === 'track2' && Math.abs(page.start_s - 174.996) < .15;
+}
 
 /** Physical lens moves, independent of the listener's subtle parallax.
  *  Timed from the recording, so replay, pause, and jumping to a line agree. */
@@ -24,6 +30,7 @@ export function cameraBeat(cue: CueState, heightScale: number, widthInPages: num
       approach: sorry * (.081 + wide * .46) + impression * (.12 + wide * .31) +
         title * (.14 + .29 * wide) + held * .071 - .045 * fire +
         question * (.126 + wide * .281) + aftermath * (.086 + .176 * wide),
+      angle: 0,
       focus: .22 * hold(140.1,143.85,144.92,147.05) + .78 * hold(143.73,144.72,144.92,147.05),
       rise: -.094 * sorry - .097 * impression + title * (.078 + .052 * tall) - .044 * fire - .017 * aftermath,
       east: .072 * impression + title * -.024 + .026 * fire + .025 * aftermath,
@@ -36,17 +43,18 @@ export function cameraBeat(cue: CueState, heightScale: number, widthInPages: num
   const glass = hold(152, 158.9, 161, 170);
   // Draw attention to the polished surface on "a little bit of glass".
   // Hold the sung lines in the frame throughout this move.
-  const detail = hold(172.9, 176.83, 177.41, 181.6);
+  const detail = cue.glassDetail ? (1 - ease(176.97, 179.95)) : 0;
   const voice = hold(240.2, 243.9, 244.8, 252.25);
   const answer = ease(269.2, 283.4);
   return {
-    focus: hold(174.93, 176.57, 177.12, 178.95),
-    approach: (.087 + .103 * wide) * detail + .082 * plea + title * (.21 + .45 * wide) - .045 * glass +
+    angle: -.178 * detail,
+    focus: cue.glassDetail ? hold(175.23, 176.43, 177.12, 178.95) : 0,
+    approach: (.35 + .13 * wide) * detail + .082 * plea + title * (.21 + .45 * wide) - .045 * glass +
       voice * .047 + answer * (.092 + wide * (.093 + tall * .042)),
     // Leave the head of the turtle clear of the transport in shallow
     // landscape frames, especially when playback stops on this composition.
-    rise: -.037 * detail + .032 * plea - .014 * title - .032 * glass + voice * .029 + answer * (-.053 + tall * .067),
-    east: (.006 + .084 * wide) * detail - .014 * title + .026 * glass + (.021 + .111 * wide) * answer,
-    pitch: .071 * detail - .026 * plea + .11 * title + .097 * glass - .031 * voice + .078 * answer,
+    rise: (-.071 + .042 * tall) * detail + .032 * plea - .014 * title - .032 * glass + voice * .029 + answer * (-.053 + tall * .067),
+    east: (-.015 + .031 * wide) * detail - .014 * title + .026 * glass + (.021 + .111 * wide) * answer,
+    pitch: .524 * detail - .026 * plea + .11 * title + .097 * glass - .031 * voice + .078 * answer,
   };
 }
