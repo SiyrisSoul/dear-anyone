@@ -1,4 +1,4 @@
-import { hash2D } from './PaperGrain';
+import { handwriting } from './handwriting';
 import type { PageLayout, VisualLineLayout, VisualWordSpan } from './PageTextureRenderer';
 import type { LyricLine, LyricPage, VoiceKind } from '../types';
 
@@ -11,25 +11,26 @@ interface Row {
   size: number;
   width: number;
   indent: number;
+  drift: number;
   index: number;
   words: VisualWordSpan[];
 }
 
 /** Wrap by actual glyph advances, choosing balanced pairs over a single-word orphan. */
-function wrap(ctx: CanvasRenderingContext2D, line: LyricLine, font: Font, size: number, width: number) {
+function wrap(
+  ctx: CanvasRenderingContext2D, line: LyricLine, font: Font, size: number, width: number,
+  hand: ReturnType<typeof handwriting>, fallback: boolean,
+) {
   ctx.font = font.weight + ' ' + size + 'px ' + font.cssFamily;
-  const space = ctx.measureText(' ').width;
   const words = line.words.map((word, i) => {
-    const tightSpacing = word.cueTag === 'run-together';
-    const seed = (line.lineIndex + 1) * 313 + i * 37;
+    const pen = hand.words[i];
+    const style = fallback ? { ...pen, stretch: 1, skew: 0, scaleY: 1, offset: 0, tilt: 0 } : pen;
     return {
-      word, x: 0, height: size, tightSpacing,
-      width: ctx.measureText(word.text).width * (tightSpacing ? 0.91 : 1),
-      baselineJitter: (hash2D(i, 3, seed) - 0.5) * size * 0.053,
-      tiltRad: (hash2D(i, 7, seed) - 0.5) * 0.032,
+      word, x: 0, pen: style,
+      width: ctx.measureText(word.text).width * style.stretch,
     };
   });
-  const gap = (i: number) => space * (words[i].tightSpacing ? 0.38 : 1);
+  const gap = (i: number) => size * words[i].pen.gap;
   const rows: Row[] = [];
   const hanging = size * 0.73;
   let start = 0;
@@ -61,7 +62,8 @@ function wrap(ctx: CanvasRenderingContext2D, line: LyricLine, font: Font, size: 
       words[i].x = x;
       x += words[i].width;
     }
-    rows.push({ line, font, size, width: x, indent, index: rows.length, words: words.slice(start, end) });
+    rows.push({ line, font, size, width: x, indent, drift: size * hand.indent,
+      index: rows.length, words: words.slice(start, end) });
     start = end;
   }
   return rows;
@@ -85,10 +87,12 @@ export function fitPage(
   const room = marginRight - marginLeft;
   const upper = h * (compact || page.lines.length >= 6 ? 0.115 : 0.137);
   const lower = h * (keepsake ? (h / w < 0.85 ? 0.666 : 0.683) : scorching ? 0.69 : 0.878);
-  const lines = page.lines.filter(l => l.words.length);
+  const lines = page.lines.filter(l => l.words.length).map(line => ({
+    line, hand: handwriting(line), font: getFont(line.voice, fontsFailed, reprise),
+  }));
   const maxWidth = room - (reply ? 0.025 * w : 0);
-  const target = Math.max(20.5 * pixels, w * (reprise ? 0.139 : closing ? 0.065 : 0.048));
-  const goal = Math.min(target, w * (reprise ? 0.14 : 0.079));
+  const target = Math.max(22 * pixels, w * (reprise ? 0.139 : closing ? 0.065 : 0.049));
+  const goal = Math.min(target, w * (reprise ? 0.14 : 0.085));
   const title = getFont('female', fontsFailed, true);
   const titleSize = Math.max(w * 0.061, goal * 1.17);
   ctx.font = title.weight + ' ' + titleSize + 'px ' + title.cssFamily;
@@ -96,23 +100,23 @@ export function fitPage(
   const headingFontSize = Math.floor(titleSize * Math.min(1, maxWidth / Math.max(1, titleAdvance)));
   const headingReserve = page.heading ? 1.47 * headingFontSize : 0;
   const roomHeight = lower - upper - headingReserve;
-  const pitch = Math.min(2.14, 1.40 * page.spacingMultiplier);
+  const pitch = Math.min(2.14, (reply ? 1.43 : 1.57) * page.spacingMultiplier);
   let fontSize = Math.round(goal);
   let rows: Row[] = [];
   let lineSpacing = 0;
   let blockHeight = 0;
   // Fitting is bounded, even with a browser font substitute or a 200% zoom.
   while (fontSize > 0) {
-    rows = lines.flatMap(line => {
-      const male = line.voice === 'male';
-      const size = Math.round(fontSize * (male ? 0.915 : 1));
-      const font = getFont(line.voice, fontsFailed, reprise);
-      return wrap(ctx, line, font, size, maxWidth);
+    rows = lines.flatMap(({ line, hand, font }) => {
+      const size = Math.round(fontSize * (fontsFailed ? 1 : hand.size));
+      return wrap(ctx, line, font, size, maxWidth, hand, fontsFailed);
     });
     const ideal = fontSize * pitch;
-    const spacingLimit = (roomHeight - fontSize * 1.1) / Math.max(1, rows.length - 1);
-    lineSpacing = Math.min(ideal, Math.max(fontSize * 1.16, spacingLimit));
-    blockHeight = fontSize * 1.1 + (rows.length - 1) * lineSpacing;
+    // Leave space for the tall capitals and descending loops of her cursive.
+    const lineBox = fontSize * (reprise ? 1.1 : 1.36);
+    const spacingLimit = (roomHeight - lineBox) / Math.max(1, rows.length - 1);
+    lineSpacing = Math.min(ideal, Math.max(fontSize * (reply ? 1.27 : 1.49), spacingLimit));
+    blockHeight = lineBox + (rows.length - 1) * lineSpacing;
     if (blockHeight <= roomHeight && rows.every(r => r.width + r.indent <= maxWidth + 1)) break;
     fontSize -= Math.max(1, Math.round(fontSize * 0.02));
   }
@@ -124,9 +128,11 @@ export function fitPage(
   const top = upper + (roomHeight - blockHeight) * bias;
   const headingX = marginLeft + Math.max(0, Math.min(textX - marginLeft, room - titleAdvance * headingFontSize / titleSize));
   const headingBaselineY = top + 0.81 * headingFontSize;
+  // Her script has deep loops. His long, tilted capitals need more headroom.
+  const inkBias = fontsFailed ? .68 : reply ? .735 : .53;
   const visualLines: VisualLineLayout[] = rows.map((r, i) => {
     const { line, words } = r;
-    const x = textX + r.indent;
+    const x = Math.max(marginLeft, Math.min(marginRight - r.width, textX + r.indent + r.drift));
     const baselineY = top + headingReserve + i * lineSpacing + fontSize * 0.80;
     const seed = (page.burnSeed * 1000 + line.lineIndex * 101 + r.index * 313) >>> 0;
     return {
@@ -134,6 +140,7 @@ export function fitPage(
       lineIndex: line.lineIndex, subLineIndex: r.index,
       voice: line.voice, marginStyle: line.marginStyle,
       x, baselineY, width: r.width,
+      inkRise: lineSpacing * inkBias, inkDrop: lineSpacing * (1 - inkBias),
       fontSize: r.size, fontFamily: r.font.cssFamily, fontWeight: r.font.weight,
       start_s: words[0].word.start_s, end_s: words[words.length - 1].word.end_s,
       words: words.map(word => ({ ...word, x: word.x + x })),
@@ -144,7 +151,7 @@ export function fitPage(
     pageKey, widthPx, heightPx, viewportWidth: cssWidth, fontSize,
     writingSlope: reprise && rows.length === 1 ? .223 : 0,
     headingText: page.heading, headingFontSize, headingBaselineY, headingX,
-    lineSpacing, marginLeft, marginRight, visualLines, fontsFailed,
+    lineSpacing, inkBias, marginLeft, marginRight, visualLines, fontsFailed,
     minLyricCssPx: Math.min(fontSize, ...rows.map(row => row.size)) / pixels,
     baselinesY: visualLines.map(line => line.baselineY + line.fontSize * 0.08),
   };

@@ -54,7 +54,7 @@ void main() {
 `;
 
 // Full-resolution composite: linear scene + selective bloom -> ACES Filmic ->
-// subtle 35mm micro-grain -> gentle outer vignette -> sRGB/Display-P3 output encoding
+// subtle 35mm micro-grain -> gentle outer vignette -> sRGB output encoding
 const COMPOSITE_FRAG = /* glsl */ `
 uniform sampler2D uSceneTex;
 uniform sampler2D uBloomTex;

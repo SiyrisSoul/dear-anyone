@@ -7,6 +7,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Dear Anyone</title>
     <meta name="description" content="Listen to both songs on Dear Anyone and follow the handwritten lyrics as the journal turns." />
+    <link rel="preload" as="image" href="/media/first-light.webp" fetchpriority="high" />
     <link rel="preload" as="image" href="/media/Dear-Anyone.jpg" crossorigin="anonymous" fetchpriority="high" />
     <link
       rel="icon"
@@ -14,31 +15,65 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23051014'/%3E%3Crect x='5' y='4' width='22' height='24' rx='1' fill='%23278896'/%3E%3Crect x='9' y='4' width='1' height='24' fill='%23051014' opacity='0.45'/%3E%3Crect x='14' y='13' width='9' height='1.6' fill='%23e4c052'/%3E%3Crect x='14' y='17' width='6' height='1.6' fill='%23e4c052' opacity='0.8'/%3E%3C/svg%3E"
     />
     <style>
-      /* Let the EP art paint before the 3D engine is ready. The player reuses
-         this element rather than requesting another poster during startup. */
-      .boot-curtain {
-        position: fixed; inset: 0; display: grid; place-items: center; z-index: 60;
-        color: #eadbbd; background: radial-gradient(ellipse at 50% 36%,#172d30,#051014 72%);
+      /* The first frame is the film gate of the actual 3D camera. The
+         stylesheet is deliberately inline so the shot starts before JS. */
+      body { margin: 0; }
+      #app .boot-curtain {
+        position: fixed; inset: 0; z-index: 60; pointer-events: auto;
+        overflow: hidden; color: #ffedbf; background: #071114;
+        transition: opacity .42s ease-in-out, visibility 0s .42s;
+        -webkit-tap-highlight-color: transparent;
       }
-      .boot-center { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px; }
+      #app .boot-curtain.is-done, #app .boot-curtain.is-exposing {
+        opacity: 0; visibility: hidden; pointer-events: none;
+      }
       .boot-art {
-        width: min(78vw, 69vh, 680px); height: auto; aspect-ratio: 1;
-        transform: perspective(1600px) rotateX(7deg) rotateZ(-3deg);
-        border-radius: 1% 3% 3% 1%; box-shadow: -7px 16px 36px #0007, 0 6px 14px #0006;
+        display: block; width: 100%; height: 100%; object-fit: cover;
+        animation: focus-ink 2.7s cubic-bezier(.22,.58,.23,1) both;
       }
-      .boot-track { width: min(44vw, 36vh, 260px); height: 1px; margin-top: 14px; background: #f3cc8833; }
-      .boot-status { margin: 0; font: italic 16px Georgia, serif; color: #eadbbdc9; }
+      .boot-curtain::before, .boot-curtain::after {
+        content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+      }
+      .boot-curtain::before {
+        background: radial-gradient(ellipse at 52% 48%,#09101018,#02121648 48%,#030d10ae 87%),
+          linear-gradient(0deg, #030c0fed,#07111400 32%);
+      }
+      .boot-curtain::after {
+        background: linear-gradient(124deg,transparent 23%,#ffdf9014 43%,#fff3cf37 50%,#ffcd6808 55%,transparent 67%);
+        mix-blend-mode: screen; animation: window-light 5s ease-in-out infinite alternate;
+      }
+      #app .boot-center {
+        position: absolute; inset: auto 0 max(11%, calc(env(safe-area-inset-bottom) + 60px));
+        display: grid; justify-items: center; gap: 13px; z-index: 2; color: #f5d692;
+        filter: drop-shadow(0 2px 4px #0009);
+      }
+      .boot-mark { display: block; width: 92px; height: 29px; overflow: visible; }
+      .boot-mark path { animation: sign 1.3s cubic-bezier(.2,.6,.4,1) both; }
+      #app .boot-track { position: relative; width: min(37vw, 166px); height: 1px; background: #efce9047; }
+      #app .boot-track-fill { display: block; position: absolute; inset: 0; transform: scaleX(0);
+        transform-origin: left; background: #ffdf9e; transition: transform .32s ease-out; }
+      #app .boot-track-fill::after { content: ""; position: absolute; right: 0; top: -1px;
+        width: 3px; height: 3px; border-radius: 50%; background: white; box-shadow: 0 0 9px 2px #ffe6b2; }
+      .boot-status { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
       .boot-static {
-        position: fixed; bottom: max(env(safe-area-inset-bottom), 10px); left: 50%; transform: translateX(-50%);
-        padding: 12px; white-space: nowrap; color: #f1ce85; font: 16px Georgia, serif; text-underline-offset: .21em;
-        animation: show-static 0s 6s backwards;
+        position: absolute; bottom: max(env(safe-area-inset-bottom), 7px); left: 50%; transform: translateX(-50%);
+        padding: 12px; white-space: nowrap; color: #f5ddb1; font: 16px Georgia, serif; text-underline-offset: .21em;
+        animation: show-static 0s 6s backwards; z-index: 3;
       }
+      @keyframes sign { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
       @keyframes show-static { from { visibility: hidden; } }
-      @media (max-height: 470px) {
-        .boot-art { width: min(65vw, 54vh); }
-        .boot-center { gap: 10px; }
-        .boot-track { margin-top: 6px; }
+      @keyframes focus-ink {
+        from { filter: blur(8px) brightness(.38); transform: scale(1.065); opacity: .45; }
+        to { filter: none; transform: none; opacity: 1; }
       }
+      @keyframes window-light {
+        from { transform: translateX(-55%); opacity: .6; }
+        to { transform: translateX(48%); opacity: .97; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #app .boot-curtain, .boot-art, .boot-mark path, .boot-curtain::after { animation: none; transition: none; }
+      }
+      @media (max-height: 430px) { .boot-mark { width: 76px; height: 22px; } }
     </style>
     <noscript>
       <style>
@@ -50,12 +85,16 @@
   <body style="background:#051014">
     <div id="app">
       <div class="boot-curtain">
+        <img class="boot-art" alt="Dear Anyone" src="/media/first-light.webp" fetchpriority="high" />
         <div class="boot-center">
-          <img class="boot-art" alt="Dear Anyone" src="/media/Dear-Anyone.jpg" crossorigin="anonymous" fetchpriority="high" />
+          <svg viewBox="0 0 92 29" class="boot-mark" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" stroke-linecap="round">
+            <path pathLength="1" d="M1 15h22l3-3 3 3-3 3-3-3 M91 15H69l-3-3-3 3 3 3 3-3" opacity=".77"/>
+            <path pathLength="1" d="M34 7.5h24v15H34v-15l12 9 12-9m-24 15 8.4-8.5m7.2 0 8.4 8.5"/>
+          </svg>
           <div class="boot-track" role="progressbar" aria-label="Preparing the journal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="boot-track-fill"></span>
           </div>
-          <p role="status" class="boot-status">Opening the journal…</p>
+          <p role="status" class="boot-status">Preparing Dear Anyone</p>
         </div>
         <a class="boot-static" href="/static.html">Open the simple player</a>
       </div>

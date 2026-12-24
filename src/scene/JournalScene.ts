@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { DisplayP3ColorSpace, DisplayP3ColorSpaceImpl } from 'three/addons/math/ColorSpaces.js';
 import type { CueState, QualityTier } from '../types';
 import { PAGE_VERTEX_SHADER } from './shaders/pageVertex.glsl';
 import { PAGE_FRAGMENT_SHADER } from './shaders/pageFragment.glsl';
@@ -14,6 +13,8 @@ import {
   createPageStackGroup,
   type BindingAssembly,
 } from './JournalGeometry';
+import { cameraBeat } from '../director/CameraBeats';
+import { makeCover } from './ClothCover';
 import { Marker } from '../canvas/Highlighter';
 import { frameJournal, type Insets } from './Framing';
 import { DeskEnvironment } from './DeskEnvironment';
@@ -124,6 +125,10 @@ function createPageMaterial(
       uPageWidth: { value: PAGE_WIDTH },
       uPageHeight: { value: PAGE_HEIGHT },
       uPageTex: { value: pageGeoUniforms.pageTex },
+      uBlankTex: { value: pageGeoUniforms.pageTex },
+      uTitleArt: { value: pageGeoUniforms.pageTex },
+      uPlate: { value: new THREE.Vector2() },
+      uReply: { value: 0 },
       uProtectTex: { value: pageGeoUniforms.protectTex },
       uBurn: { value: 0 },
       uEdgeBurn: { value: 0 },
@@ -170,8 +175,6 @@ export class JournalScene {
   private useHdrPipeline = false;
 
   private readonly isHdrDisplay: boolean;
-  private readonly isP3Display: boolean;
-  private activeColorGamut = 'srgb';
 
   private readonly fallbackPaperTex: THREE.DataTexture;
   private readonly fallbackProtectTex: THREE.DataTexture;
@@ -215,7 +218,12 @@ export class JournalScene {
   // Seamless cover-to-page transition state (0 = cover closed, 1 = open on Track 1)
   private coverTurnProgress = 0;
   private coverTurnTarget = 0;
-  private coverTurnSpeed = 1 / 1.15; // 1.15s smooth dimensional curl
+  private readonly coverTurnSpeed = 1 / 1.22;
+  private arrival = 1;
+  private drawerWidth = 0;
+  private drawerGoal = 0;
+  private tiltX = 0;
+  private tiltY = 0;
 
   // Pointer parallax (subtle, zero beat bounce, strictly off in Reduced Motion)
   private pointerTargetX = 0;
@@ -266,15 +274,11 @@ export class JournalScene {
     this.onContextLost = onContextLost;
     this.onContextRestored = onContextRestored;
 
-    // Detect HDR & Display-P3 capabilities safely
+    // Retain the half-float light path when the display and GPU allow it.
     this.isHdrDisplay =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(dynamic-range: high)').matches;
-    this.isP3Display =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(color-gamut: p3)').matches;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -286,21 +290,9 @@ export class JournalScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
 
-    if (this.isP3Display) {
-      try {
-        const gl = this.renderer.getContext() as WebGL2RenderingContext & {
-          drawingBufferColorSpace?: string;
-        };
-        if ('drawingBufferColorSpace' in gl) {
-          THREE.ColorManagement.define({ [DisplayP3ColorSpace]: DisplayP3ColorSpaceImpl });
-          this.renderer.outputColorSpace = DisplayP3ColorSpace;
-          this.activeColorGamut = 'display-p3';
-        }
-      } catch {
-        this.activeColorGamut = 'srgb';
-      }
-    }
-
+    // Deliver the stock and cover in their native colour space. The browser
+    // maps the tagged canvas to the panel alongside the sRGB first frame.
+    // The P3 transform in Three r174 otherwise makes the paper lime green.
     const canvas = this.renderer.domElement;
     canvas.style.display = 'block';
     canvas.style.width = '100%';
@@ -400,6 +392,7 @@ export class JournalScene {
         uStackOffsetZ: { value: -0.01 },
         uProtectTex: { value: this.fallbackProtectTex },
         uUnderTex: { value: this.fallbackPaperTex },
+        uReply: { value: 0 },
         uLightShaftAngle: { value: -0.58 },
         uLightShaftWarmth: { value: 0.85 },
         uAmbientCoolness: { value: 0.3 },
@@ -444,25 +437,11 @@ export class JournalScene {
     this.turningOutMesh.visible = false;
     this.journalRoot.add(this.turningOutMesh);
 
-    // 8. Dedicated cover sheet displaying Dear-Anyone.jpg (lives directly on sunlit walnut desk)
-    this.coverMat = createPageMaterial(
-      {
-        pageTex: this.fallbackPaperTex,
-        protectTex: this.fallbackProtectTex,
-        isCover: 1.0,
-        stackOffsetZ: 0.026,
-        qualityTier,
-        hdrEnabled: this.useHdrPipeline,
-      },
-      true,
-    );
-    this.coverMat.uniforms.uBurnSeed.value = 0.5;
-    this.coverMat.uniforms.uAmbientCoolness.value = 0.0;
-    this.coverMesh = new THREE.Mesh(this.pageGeo, this.coverMat);
-    this.coverMesh.name = 'journal-cover-sheet';
-    this.coverMesh.renderOrder = 8;
-    this.coverMesh.visible = false; // reveal cleanly once coverTexture loads (zero blank flash)
-    this.journalRoot.add(this.coverMesh);
+    const cover = makeCover(this.fallbackPaperTex, this.useHdrPipeline);
+    this.coverMesh = cover;
+    this.coverMat = cover.material;
+    this.journalRoot.add(cover);
+    this.applyCoverState();
 
     // 9. Sculpted 1:1 translucent green-and-gold Teeny Turtle charm
     this.turtle = new GlassTurtle(qualityTier);
@@ -510,6 +489,7 @@ export class JournalScene {
         this.coverTexture = tex;
         this.coverLoaded = true;
         this.coverMat.uniforms.uPageTex.value = tex;
+        this.activePageMat.uniforms.uTitleArt.value = this.turningOutMat.uniforms.uTitleArt.value = tex;
         this.applyCoverState();
         this.needsRender = true;
         this.renderNow();
@@ -527,6 +507,7 @@ export class JournalScene {
 
     // Pointer parallax handlers
     this.boundPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
       const rect = this.container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -540,8 +521,8 @@ export class JournalScene {
       this.pointerTargetY = 0;
       this.needsRender = true;
     };
-    this.container.addEventListener('pointermove', this.boundPointerMove, { passive: true });
-    this.container.addEventListener('pointerleave', this.boundPointerLeave, { passive: true });
+    window.addEventListener('pointermove', this.boundPointerMove, { passive: true });
+    document.documentElement.addEventListener('pointerleave', this.boundPointerLeave, { passive: true });
 
     // WebGL context loss/restore lifecycle
     this.boundContextLost = (e: Event) => {
@@ -607,7 +588,7 @@ export class JournalScene {
     this.renderer.getDrawingBufferSize(size);
     return {
       isHdr: this.isHdrDisplay && this.useHdrPipeline,
-      colorGamut: this.activeColorGamut,
+      colorGamut: this.renderer.outputColorSpace,
       renderWidth: Math.round(size.x),
       renderHeight: Math.round(size.y),
     };
@@ -637,11 +618,30 @@ export class JournalScene {
     this.needsRender = true;
   }
 
+  /** Bind the original calligraphic plate to the measured title row.
+   *  Its falling y is also the pinning point for the tear. */
+  public setSalutation(x: number, width: number, outgoing = false): void {
+    const u = (outgoing ? this.turningOutMat : this.activePageMat).uniforms;
+    const marker = outgoing ? this.outgoingMarker : this.marker;
+    const art = marker.script.x !== 0 && this.coverTexture;
+    u.uPlate.value.set(x, art ? width : 0);
+    if (!art) return;
+    const pin = x + width * .626;
+    marker.script.y = pin;
+    marker.script.z = 1 - marker.grid.x + marker.script.x * (pin - .5) - width * .087 / marker.grid.w;
+  }
+
+  public setPaperTexture(paperTex: THREE.Texture) {
+    this.activePageMat.uniforms.uBlankTex.value = paperTex;
+  }
+
   public setActivePageTextures(
     colorTex: THREE.Texture,
     protectTex: THREE.Texture,
     burnSeed: number,
+    shortReply: boolean,
   ): void {
+    this.activePageMat.uniforms.uReply.value = this.underPageMat.uniforms.uReply.value = shortReply ? 1 : 0;
     if (this.activeColorTex !== colorTex) {
       this.activeColorTex = colorTex;
       this.activePageMat.uniforms.uPageTex.value = colorTex;
@@ -667,8 +667,10 @@ export class JournalScene {
     burnSeed: number,
     burnAmount: number,
     edgeBurnAmount: number,
+    shortReply = false,
   ): void {
     const u = this.turningOutMat.uniforms;
+    u.uReply.value = shortReply ? 2 : 0;
     if (colorTex !== this.outgoingColorTex) {
       this.outgoingColorTex = colorTex;
       u.uPageTex.value = colorTex ?? this.fallbackPaperTex;
@@ -697,6 +699,7 @@ export class JournalScene {
     if (this.underColorTex !== underTex) {
       this.underColorTex = underTex;
       this.underPageMat.uniforms.uUnderTex.value = underTex;
+      this.turningOutMat.uniforms.uBlankTex.value = underTex;
       this.needsRender = true;
     }
   }
@@ -724,12 +727,41 @@ export class JournalScene {
     const p = THREE.MathUtils.clamp(this.coverTurnProgress, 0, 1);
     const eased = p * p * (3 - 2 * p);
     this.coverMat.uniforms.uTurnProgress.value = eased;
-    // Slight feather right as the cover swings past the left viewport border
-    this.coverMat.uniforms.uCoverEdgeFade.value = THREE.MathUtils.smoothstep(p, 0.82, 1.0);
-    this.coverMesh.visible = this.coverLoaded && p < 0.999;
+    // The two knuckles separate as the case opens over the rounded binding.
+    // Keep the endpaper in the shot once the board has landed to the left.
+    this.coverMesh.position.set(
+      -1.978 - .225 * eased,
+      0, .194 - .327 * eased + .109 * Math.sin(eased * Math.PI),
+    );
+    this.coverMesh.rotation.y = -Math.PI * eased + .036 * eased;
+    this.coverMesh.visible = this.coverLoaded;
+  }
 
-    // The binding is part of the object, including when the book is closed.
-    this.binding.group.visible = true;
+  private readonly hitRay = new THREE.Raycaster();
+  private readonly hitPoint = new THREE.Vector2();
+
+  public overCover(x: number, y: number): boolean {
+    if (!this.coverMesh.visible || this.coverTurnTarget !== 0 || this.arrival < 1) return false;
+    const rect = this.container.getBoundingClientRect();
+    this.hitPoint.set((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2);
+    this.hitRay.setFromCamera(this.hitPoint, this.camera);
+    return this.hitRay.intersectObject(this.coverMesh, false).length > 0;
+  }
+
+  public setLyricsInset(width: number, reduced: boolean) {
+    this.drawerGoal = width;
+    if (reduced) this.drawerWidth = width;
+  }
+
+  public setArrival(progress: number) {
+    this.arrival = this.coverMat.uniforms.uArrival.value = THREE.MathUtils.clamp(progress, 0, 1);
+    this.needsRender = true;
+  }
+
+  public setTilt(x: number, y: number) {
+    this.tiltX = x;
+    this.tiltY = y;
+    this.needsRender = true;
   }
 
   public resize(width: number, height: number, insets?: Insets): void {
@@ -747,34 +779,44 @@ export class JournalScene {
   public getFraming() { return this.framing; }
 
   private updateCameraBase(
-    offsetX: number, offsetY: number, dolly: number, roll: number, reveal: number,
+    offsetX: number, offsetY: number, dolly: number, roll: number, reveal: number, performance?: CueState,
   ): void {
     const { pageWidth, heightScale, coverWidth, insets } = this.framing;
     const w = this.viewportWidth;
     const h = this.viewportHeight;
     const opened = THREE.MathUtils.smoothstep(this.coverTurnProgress, 0.06, 0.86);
-    const scaleY = THREE.MathUtils.lerp(1, heightScale, opened);
-    const fittedWidth = THREE.MathUtils.lerp(coverWidth, pageWidth, opened);
+    const scaleY = heightScale;
+    const entry = 1 - THREE.MathUtils.smootherstep(this.arrival, .04, 1);
+    const fittedWidth = Math.min(THREE.MathUtils.lerp(coverWidth, pageWidth, opened), .80 * (w - this.drawerWidth));
     const pixelsPerUnit = fittedWidth / PAGE_WIDTH;
     const bottom = THREE.MathUtils.lerp(insets.cover, insets.controls, opened);
-    const tilt = 0.119 + 0.035 * (1 - opened) + offsetY * 0.23;
+    const tilt = .132 + .048 * (1 - opened) + offsetY * .26;
     const widthInWorld = (w - insets.left - insets.right) / pixelsPerUnit;
     const room = THREE.MathUtils.smoothstep(widthInWorld, 4.7, 6.9);
     const center = -0.046 + room * (-0.015 + reveal * 0.39);
-    const focusX = center + offsetX * (0.09 + room * 0.36);
-    const focusY = 0.018 + offsetY * 0.37;
-    const distance = 8.9;
-    // Lens shift keeps the journal centred in the space above the transport.
-    // It avoids the keystoning caused by tilting the camera to dodge controls.
+    const lerp = THREE.MathUtils.lerp;
+    const beat = performance ? cameraBeat(performance, heightScale, widthInWorld / PAGE_WIDTH) : null;
+    const weight = beat ? opened * (1 - THREE.MathUtils.smoothstep(this.drawerWidth, 0, 420)) : 0;
+    const approach = (beat?.approach ?? 0) * weight;
+    const focusX = lerp(center + offsetX * (.09 + room * .36) + (beat?.east ?? 0) * PAGE_WIDTH * weight, .566, entry);
+    const focusY = lerp(.018 + offsetY * .37 + (beat?.rise ?? 0) * scaleY * PAGE_HEIGHT * weight, .092, entry);
+    const focusZ = lerp(.05, .2285, entry);
+    // A real dolly away from the ink. Keep the first film gate square in
+    // max-dimension coordinates so one still matches the lens at every aspect.
+    const distance = lerp(8.9 / (1 + approach), 3.37, entry);
+    const pitch = lerp(tilt + (beat?.pitch ?? 0) * weight, .583, entry);
+    const azimuth = lerp((.44 + offsetX) / 8.9, -.246, entry);
     this.camera.position.set(
-      center + 0.44 + offsetX,
-      -Math.sin(tilt) * distance + focusY,
-      Math.cos(tilt) * distance + 0.05,
+      focusX + azimuth * distance,
+      focusY - Math.sin(pitch) * distance,
+      focusZ + Math.cos(pitch) * distance,
     );
-    this.camera.lookAt(focusX, focusY, 0.05);
-    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(h / (2 * pixelsPerUnit * distance * (1 + dolly))));
-    this.camera.setViewOffset(w, h, (insets.right - insets.left) * 0.5, (bottom - insets.top) * 0.5, w, h);
-    this.journalRoot.rotation.z = THREE.MathUtils.lerp(0.068, 0.042, opened) + roll;
+    this.camera.lookAt(focusX, focusY, focusZ);
+    const fullGate = h / (pixelsPerUnit * 8.9 * (1 + dolly));
+    const closeGate = (2.24 / 3.37) * (h / Math.max(w, h));
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(.5 * lerp(fullGate, closeGate, entry)));
+    this.camera.setViewOffset(w, h, (this.drawerWidth + insets.right - insets.left) * .5 * (1 - entry), (bottom - insets.top) * .5 * (1 - entry), w, h);
+    this.journalRoot.rotation.z = lerp(lerp(.062,.042,opened) + roll, .153, entry);
     this.pageStack.group.scale.y = this.binding.group.scale.y = this.activePageMesh.scale.y =
       this.underPageMesh.scale.y = this.turningOutMesh.scale.y = this.coverMesh.scale.y = scaleY;
     this.embers.points.scale.y = this.smoke.group.scale.y = scaleY;
@@ -782,6 +824,7 @@ export class JournalScene {
     this.turtle.setPageScale(scaleY);
     // Keep each prop in its chosen place for a complete camera move.
     const rightReach = -0.141 + room * 0.47 + widthInWorld * 0.5 - 0.11;
+    this.coverMat.uniforms.uHeightScale.value = scaleY;
     this.activePageMat.uniforms.uHeightScale.value = scaleY;
     this.turningOutMat.uniforms.uHeightScale.value = scaleY;
     this.turtleCard.setLayout(rightReach, scaleY);
@@ -818,7 +861,6 @@ export class JournalScene {
           const tierVal = TIER_TO_FLOAT[nextTier];
           this.activePageMat.uniforms.uQualityTier.value = tierVal;
           this.turningOutMat.uniforms.uQualityTier.value = tierVal;
-          this.coverMat.uniforms.uQualityTier.value = tierVal;
           if (nextTier === 'low') {
             this.useHdrPipeline = false;
             this.syncHdrPipelineFlag(false);
@@ -834,7 +876,7 @@ export class JournalScene {
       }
     }
 
-    // 1. Advance cover-to-page transition curl
+    // 1. Advance the case around its hinge.
     let animating = false;
     if (Math.abs(this.coverTurnProgress - this.coverTurnTarget) > 0.0005) {
       const step = (reducedMotion ? 10 : this.coverTurnSpeed) * safeDt;
@@ -851,8 +893,8 @@ export class JournalScene {
     }
 
     // 2. Ease subtle pointer parallax (disabled cleanly under Reduced Motion)
-    const tx = reducedMotion ? 0 : this.pointerTargetX;
-    const ty = reducedMotion ? 0 : this.pointerTargetY;
+    const tx = reducedMotion ? 0 : THREE.MathUtils.clamp(this.pointerTargetX + this.tiltX, -1, 1);
+    const ty = reducedMotion ? 0 : THREE.MathUtils.clamp(this.pointerTargetY + this.tiltY, -1, 1);
     const pDelta = Math.abs(tx - this.pointerX) + Math.abs(ty - this.pointerY);
     if (pDelta > 0.0008) {
       const ease = 1 - Math.exp(-safeDt * 5.2);
@@ -864,17 +906,28 @@ export class JournalScene {
       this.pointerY = ty;
     }
 
+    if (Math.abs(this.drawerGoal - this.drawerWidth) > .1) {
+      this.drawerWidth += (this.drawerGoal - this.drawerWidth) * (1 - Math.exp(-safeDt * 12));
+      animating = true;
+    } else this.drawerWidth = this.drawerGoal;
+
     // 3. Apply restrained camera framing + parallax
     const camScale = reducedMotion ? 0.0 : 1.0;
     const ct = cueState.cameraTarget;
     const live = THREE.MathUtils.smoothstep(this.coverTurnProgress, 0.32, 1);
     const movement = camScale * live;
+    const still = (cueState.trackId === 'track2' && cueState.time >= 243.95) || cueState.isFinalSilence || cueState.isQuietPassage;
+    const amplitude = camScale * (1 - live * (still ? 1 : .56));
+    const sweep = Math.sin(effTime * .193) + .34 * Math.sin(effTime * .431);
+    const lift = Math.cos(effTime * .237 + .79);
+    const drift = Math.sin(effTime * .342 - .5);
     this.updateCameraBase(
-      ct.x * 2.45 * movement + this.pointerX * 0.18 * camScale,
-      ct.y * 1.86 * movement - this.pointerY * 0.095 * camScale,
-      THREE.MathUtils.clamp((3.25 - ct.z) * 0.155, -0.042, this.framing.heightScale > 1 ? 0.028 : 0.055) * movement,
-      ct.rotZ * 1.48 * movement - this.pointerX * 0.006 * camScale,
-      cueState.turtleCardVisibility * live,
+      ct.x * 2.45 * movement + this.pointerX * .262 * camScale + sweep * amplitude * .083,
+      ct.y * 1.86 * movement - this.pointerY * .121 * camScale + lift * amplitude * .046,
+      THREE.MathUtils.clamp((3.25 - ct.z) * .155, -.042, this.framing.heightScale > 1 ? .028 : .055) * movement
+        + drift * amplitude * .009,
+      ct.rotZ * 1.48 * movement - this.pointerX * .006 * camScale + sweep * amplitude * .004,
+      cueState.turtleCardVisibility * live, reducedMotion ? undefined : cueState,
     );
 
     // 4. Sync lighting & shader uniforms across 3-sheet stack + desk environment
@@ -888,6 +941,8 @@ export class JournalScene {
     const cool = THREE.MathUtils.lerp(.16, cueState.ambientCoolness, live);
     const warmth = THREE.MathUtils.lerp(.81, cueState.lightShaftWarmth, live);
     const blueHour = THREE.MathUtils.smoothstep(cool, .35, .99);
+    this.coverMat.uniforms.uTime.value = effTime;
+    this.coverMat.uniforms.uShade.value = blueHour;
     this.key.color.lerpColors(this.honey, this.sky, blueHour);
     this.key.intensity = 2.55 - 1.15 * blueHour;
     activeU.uWindowOffset.value = outU.uWindowOffset.value = offset;
@@ -922,7 +977,8 @@ export class JournalScene {
     activeU.uTime.value = effTime;
     activeU.uTurnProgress.value = 0.0;
     activeU.uSettle.value = cueState.cornerSettle;
-    activeU.uDew.value = this.marker.script.x ? cueState.coverAlignBlend : cueState.teardropAlpha;
+    activeU.uDew.value = this.marker.script.x ? THREE.MathUtils.smoothstep(cueState.time, 133.1, 134.54) : cueState.teardropAlpha;
+    outU.uDew.value = this.outgoingMarker.script.x ? 1 : 0;
     activeU.uIncomingTurnShadow.value = Math.max(turnOutProg, this.coverMat.uniforms.uTurnProgress.value % 1);
     activeU.uLightShaftAngle.value = beamAngle;
     activeU.uLightShaftWarmth.value = cueState.lightShaftWarmth;
@@ -1004,6 +1060,8 @@ export class JournalScene {
       reducedMotion,
       beamAngle,
     );
+    this.embers.points.position.y = this.smoke.group.position.y =
+      activeU.uReply.value ? .303 * PAGE_HEIGHT * this.framing.heightScale : 0;
     this.smoke.update(effTime, effSmoke * fxScale, cueState.burnAmount, cueState.lightShaftWarmth);
     this.embers.update(
       effTime,
@@ -1059,8 +1117,8 @@ export class JournalScene {
     if (this.disposed) return;
     this.disposed = true;
 
-    this.container.removeEventListener('pointermove', this.boundPointerMove);
-    this.container.removeEventListener('pointerleave', this.boundPointerLeave);
+    window.removeEventListener('pointermove', this.boundPointerMove);
+    document.documentElement.removeEventListener('pointerleave', this.boundPointerLeave);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.boundContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.boundContextRestored);
 
@@ -1069,6 +1127,7 @@ export class JournalScene {
     this.activePageMat.dispose();
     this.turningOutMat.dispose();
     this.underPageMat.dispose();
+    this.coverMesh.geometry.dispose();
     this.coverMat.dispose();
     this.coverTexture?.dispose();
     this.fallbackPaperTex.dispose();

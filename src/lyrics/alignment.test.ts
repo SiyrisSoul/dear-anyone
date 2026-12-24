@@ -120,6 +120,13 @@ describe('alignment & transcript builder', () => {
     );
   });
 
+  it('leaves the plea on the paper when the following verse begins', () => {
+    const sheet = t2.pages.find(p => p.lines[0].text === "Please don't leave")!;
+    expect(sheet.lines[1].text).toBe("I'm so tired of explaining");
+    expect(sheet.start_s - t2.pages[sheet.pageIndex - 1].end_s).toBeGreaterThan(.4);
+    expect(t2.pages.flatMap(p => p.lines)).toEqual(t2.lines);
+  });
+
   it('reports mismatches, non-monotonic times, invalid ranges, failed and low-confidence alignments', () => {
     const raw: RawAlignmentJson = {
       id: 'synthetic',

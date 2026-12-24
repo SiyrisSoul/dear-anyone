@@ -192,9 +192,11 @@ function planTrack2Pages(stanzas: LyricLine[][]): PagePlan[] {
       continue;
     }
 
-    // Split 9-line darkest passage ("I know how to sit with someone..." / "Please don't leave") 4+5.
-    if (stanza.length === 9) {
+    // The next verse starts only 109 ms after the plea. Turn in the breath
+    // before it, so "Please don't leave" can stay above the responding lines.
+    if (stanza.length === 9 && stanzas[i + 1]?.length === 4) {
       const [first, second] = splitAt(stanza, 4);
+      const plea = second.pop()!;
       plans.push({
         lines: first,
         layoutStyle: 'standard',
@@ -203,6 +205,12 @@ function planTrack2Pages(stanzas: LyricLine[][]): PagePlan[] {
       });
       plans.push({
         lines: second,
+        layoutStyle: 'standard',
+        spacingMultiplier: 1,
+        baseBurnLevel: 0,
+      });
+      plans.push({
+        lines: [plea, ...stanzas[++i]],
         layoutStyle: 'standard',
         spacingMultiplier: 1,
         baseBurnLevel: 0,

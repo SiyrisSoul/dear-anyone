@@ -4,6 +4,13 @@
  * physically curled lip, cutout discard edge, and cast shadow match pixel-for-pixel.
  */
 export const BURN_FIELD_GLSL = /* glsl */ `
+// 0 for full leaves, 1 for his short notes, 2 for a turning short note.
+uniform float uReply;
+float noteEdge(vec2 uv) {
+  return uv.y - .303 - .0045 * sin(uv.x * 5.7 + .5)
+    - .002 * sin(uv.x * 26. + .72) - .0008 * sin(uv.x * 184.1);
+}
+
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -40,6 +47,10 @@ float fbm4(vec2 p) {
  * Returns a scalar in roughly [0.0, 1.4].
  */
 float computeBurnArrival(vec2 uv, float seed, float protectVal, float edgeBurn) {
+  if (uReply > .5) {
+    uv.y = noteEdge(uv);
+    if (uv.y < 0.) return 2.;
+  }
   vec2 anchor = vec2(0.96, 0.04);
   vec2 diff = (uv - anchor) * vec2(1.08, 0.96);
   float radial = length(diff);

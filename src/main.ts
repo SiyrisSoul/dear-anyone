@@ -9,6 +9,7 @@ import {
   saveTimingCalibration,
 } from './data/timingOverrides.ts';
 import { TRACK_LIST, TRACKS } from './data/tracks.ts';
+import { layInk } from './director/InkDirector';
 import { computeCueState } from './director/CueDirector.ts';
 import {
   applyTimingCalibration,
@@ -18,6 +19,7 @@ import {
 } from './lyrics/alignment.ts';
 import { readingPages } from './lyrics/readingPages.ts';
 import { pageTextureSize } from './scene/Framing.ts';
+import { DeskTilt } from './scene/DeskTilt.ts';
 import { JournalScene } from './scene/JournalScene.ts';
 import type {
   AppMode,
@@ -96,6 +98,9 @@ async function bootstrap(): Promise<void> {
   let atmosphereTime = 0;
   let wakeUntilMs = performance.now() + 2600;
   let disposed = false;
+
+  // Fetch cue sheets in parallel with the environment and shader warm-up.
+  const dataReady = Promise.all([fetchTrackData('track1'), fetchTrackData('track2')]);
 
   // Mount canvas stage container immediately behind boot curtain
   const stageEl = document.createElement('div');
@@ -225,6 +230,9 @@ async function bootstrap(): Promise<void> {
         controls.setTranscriptOpen(nextOpen);
         wake(350);
       },
+      onToggleTilt: () => {
+        if (!reducedMotion) void tilt.toggle();
+      },
       onToggleReducedMotion: () => {
         setReducedMotion(!reducedMotion);
       },
@@ -287,13 +295,17 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  controls.setBootProgress(0.18, 'Preparing paper & ink…');
+  const tilt = new DeskTilt(status => {
+    controls.setTilt(status);
+    if (status === 'denied') controls.showNotice('Tilt is unavailable. You can still use touch controls.', 4000);
+  }, (x, y) => {
+    scene.setTilt(x, y);
+    wake(900);
+  });
+  controls.setBootProgress(.18);
 
   // Stage 1: Load both exact transcripts
-  const [rawT1, rawT2] = await Promise.all([
-    fetchTrackData('track1'),
-    fetchTrackData('track2'),
-  ]);
+  const [rawT1, rawT2] = await dataReady;
   rawTranscripts = { track1: rawT1, track2: rawT2 };
   transcripts = {
     track1: applyTimingCalibration(rawT1, calibration),
@@ -308,7 +320,7 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  controls.setBootProgress(0.48, 'Stitching binding…');
+  controls.setBootProgress(.48);
 
   // Stage 2: Initialize paper/ink renderer & cloth spine textures
   const pageRenderer = new PageTextureRenderer();
@@ -343,7 +355,7 @@ async function bootstrap(): Promise<void> {
     wake(600);
   });
 
-  controls.setBootProgress(0.74, 'Setting the desk light…');
+  controls.setBootProgress(.74);
 
   // Wait for bundled local fonts (gracefully bounded to 2.5s) + track1 metadata
   await Promise.all([
@@ -370,7 +382,7 @@ async function bootstrap(): Promise<void> {
     pageRenderer.invalidate();
     for (const tid of ['track1', 'track2'] as const) {
       const original = applyTimingCalibration(rawTranscripts[tid], calibration);
-      const min = Math.min(18, Math.max(15.5, frame.pageWidth * 0.053));
+      const min = 18;
       transcripts[tid] = readingPages(original, page => {
         const { widthPx, heightPx } = sheetSize;
         const layout = pageRenderer.getLayout(page, widthPx, heightPx, frame.pageWidth, frame.pageWidth * frame.heightScale);
@@ -394,21 +406,66 @@ async function bootstrap(): Promise<void> {
   fitSheets();
   syncCalibrationReadout(0);
 
-  controls.setBootProgress(1.0, 'Opening the journal…');
+  controls.setBootProgress(1, 'Journal ready');
+  const curtain = appEl.querySelector<HTMLElement>('.boot-curtain')!;
+  const arrivalDuration = 2100;
+  let arrivalStart = Infinity;
+  let arriving = !reducedMotion;
+  function settle(immediate: boolean) {
+    if (!arriving && controls.isBootFinished()) return;
+    arriving = false;
+    scene.setArrival(1);
+    controls.finishBoot(immediate);
+  }
 
-  // Warm up first live 3D cover frame so dissolve reveals the sunlit desk instantaneously
+  // Start at exactly the same lens position as first-light.webp. Begin the
+  // shot clock after the GPU has finished its first render, even on a cold visit.
+  if (arriving) scene.setArrival(0);
+  else settle(true);
   renderFrame(true);
+  if (arriving) {
+    requestAnimationFrame(() => {
+      if (!arriving || disposed) return;
+      curtain.classList.add('is-exposing');
+      arrivalStart = performance.now();
+      wake(arrivalDuration + 350);
+    });
+  }
   startLoopIfNeeded();
 
-  // Gentle graceful curtain dissolve into live 3D scene
-  window.setTimeout(() => {
-    if (!disposed) {
-      controls.finishBoot(reducedMotion);
+  const skipArrival = (e: KeyboardEvent) => {
+    if (!arriving || e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLAnchorElement) return;
+    if (['Escape', 'Enter', ' ', 'Tab'].includes(e.key)) {
+      settle(true);
+      renderFrame(true);
+      if (e.key !== 'Tab') {
+        e.stopPropagation();
+        e.preventDefault();
+      }
     }
-  }, 260);
+  };
+  window.addEventListener('keydown', skipArrival, true);
+  const canvas = scene.getCanvas();
+  const overBook = (e: MouseEvent) => mode === 'cover' && !transcriptDrawer.isOpen() && scene.overCover(e.clientX, e.clientY);
+  const onCoverClick = (e: MouseEvent) => {
+    if (e.target instanceof HTMLAnchorElement) return;
+    if (arriving) {
+      settle(true);
+      renderFrame(true);
+    } else if (overBook(e)) {
+      canvas.style.cursor = '';
+      void openJournal(trackId, true);
+    }
+  };
+  canvas.addEventListener('click', onCoverClick);
+  curtain.addEventListener('click', onCoverClick);
 
   function setReducedMotion(enabled: boolean): void {
     reducedMotion = enabled;
+    if (enabled) {
+      settle(true);
+      tilt.stop();
+    }
     document.documentElement.dataset.reducedMotion = String(enabled);
     controls.setReducedMotion(enabled);
     transcriptDrawer.setReducedMotion(enabled);
@@ -599,6 +656,11 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min(Math.max((nowMs - lastFrameMs) / 1000, 0), 0.05);
     lastFrameMs = nowMs;
 
+    if (arriving && Number.isFinite(arrivalStart)) {
+      const t = (nowMs - arrivalStart) / arrivalDuration;
+      if (t >= 1 || mode !== 'cover' || reducedMotion) settle(false);
+      else scene.setArrival(t);
+    }
     const currentTime = audio.getTime();
     const transcript = transcripts[trackId];
     const { cueState, pageIndex, energy } = getCurrentCueState(currentTime);
@@ -622,7 +684,12 @@ async function bootstrap(): Promise<void> {
     lastMinLyricCssPx = texResult.minLyricCssPx;
 
     scene.marker.update(texResult.layout, currentTime, cueState.hesitateCallActive);
-    scene.setActivePageTextures(texResult.colorTexture, texResult.protectTexture, activePage.burnSeed);
+    layInk(scene.marker.ink, activePage, texResult.layout, currentTime, reducedMotion);
+    const title = texResult.layout.visualLines[0];
+    scene.setSalutation(title.x / widthPx, title.width / widthPx);
+    scene.setPaperTexture(pageRenderer.paperTexture);
+    scene.setActivePageTextures(texResult.colorTexture, texResult.protectTexture, activePage.burnSeed,
+      trackId === 'track2' && activePage.displayEnd_s >= 155.8);
 
     // Zero-pop outgoing page curling layer when transitioning into activePage
     if (cueState.outgoingPageIndex !== null) {
@@ -647,16 +714,17 @@ async function bootstrap(): Promise<void> {
             viewportHeight,
             qualityTier
           );
-          scene.outgoingMarker.update(
-            pageRenderer.getLayout(outPage, widthPx, heightPx, viewportWidth, viewportHeight),
-            outPage.displayEnd_s, outCue.hesitateCallActive,
-          );
+          const outgoingLayout = pageRenderer.getLayout(outPage, widthPx, heightPx, viewportWidth, viewportHeight);
+          scene.outgoingMarker.update(outgoingLayout, outPage.displayEnd_s, outCue.hesitateCallActive);
+          const prior = outgoingLayout.visualLines[0];
+          scene.setSalutation(prior.x / widthPx, prior.width / widthPx, true);
           scene.setOutgoingPageState(
             outTex.colorTexture,
             outTex.protectTexture,
             outPage.burnSeed,
             outCue.burnAmount,
-            outCue.edgeBurnAmount
+            outCue.edgeBurnAmount,
+            trackId === 'track2' && outPage.displayEnd_s >= 155.8,
           );
           lastOutgoingPageKey = outKey;
         }
@@ -686,12 +754,13 @@ async function bootstrap(): Promise<void> {
     // Dust and window light keep the same phase across pause, resume and scrub.
     if (!reducedMotion) {
       const idle = audio.isPaused() ? Math.max(0, nowMs - wakeUntilMs) : 0;
-      atmosphereTime += dt * Math.max(0, 1 - idle / 3200);
+      atmosphereTime += dt * Math.max(0, 1 - idle / restTime());
     }
     const study = keepsake.update(
       mode === 'playing' && !transcriptDrawer.isOpen() && cueState.turtleCardVisibility > .98,
       audio.isPaused(),
     );
+    scene.setLyricsInset(transcriptDrawer.getDeskInset(), reducedMotion);
     scene.update(cueState, energy, dt, atmosphereTime, reducedMotion, !audio.isPaused(), forceImmediate, study);
     keepsake.position(scene);
 
@@ -708,6 +777,11 @@ async function bootstrap(): Promise<void> {
     startLoopIfNeeded();
   }
 
+  function restTime(): number {
+    // A slow last breath at film cadence, then zero redraws while unattended.
+    return mode === 'cover' ? (qualityTier === 'low' ? 5300 : 17500) : 3950;
+  }
+
   function tick(): void {
     rafId = null;
     if (disposed) return;
@@ -720,8 +794,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // Let the light settle after the listener leaves a paused page alone.
-    const ambientAlive = !reducedMotion && scene.getQualityTier() !== 'low'
-      && performance.now() < wakeUntilMs + 3200;
+    const ambientAlive = !reducedMotion && performance.now() < wakeUntilMs + restTime();
     const stillActive =
       ambientAlive ||
       !audio.isPaused() ||
@@ -738,10 +811,10 @@ async function bootstrap(): Promise<void> {
     rafId = requestAnimationFrame(tick);
   }
 
-  const onPointerActivity = (): void => {
-    if (!reducedMotion) {
-      wake(1200);
-    }
+  const onPointerActivity = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
+    canvas.style.cursor = e.target === canvas && overBook(e) ? 'pointer' : '';
+    if (!reducedMotion) wake(1200);
   };
   window.addEventListener('pointermove', onPointerActivity, { passive: true });
 
@@ -777,7 +850,7 @@ async function bootstrap(): Promise<void> {
   // Inspection handle for automated Playwright verification
   window.__DEAR_ANYONE_DEBUG__ = {
     openTrack: async (targetTrackId: TrackId, timeSec = 0, autoPlay = false) => {
-      controls.finishBoot(true);
+      settle(true);
       trackId = targetTrackId;
       mode = 'playing';
       endedPromptVisible = false;
@@ -803,7 +876,7 @@ async function bootstrap(): Promise<void> {
       wake(300);
     },
     returnToCover: () => {
-      controls.finishBoot(true);
+      settle(true);
       audio.pause();
       mode = 'cover';
       endedPromptVisible = false;
@@ -831,6 +904,7 @@ async function bootstrap(): Promise<void> {
       transcriptDrawer.setOpen(open);
       controls.setTranscriptOpen(open);
       if (open) transcriptDrawer.updateTime(audio.getTime());
+      wake(900);
     },
     triggerEnded: () => {
       audio.pause();
@@ -846,7 +920,7 @@ async function bootstrap(): Promise<void> {
       renderFrame(true);
     },
     finishBootImmediate: () => {
-      controls.finishBoot(true);
+      settle(true);
       renderFrame(true);
     },
     getState: () => {
@@ -886,6 +960,10 @@ async function bootstrap(): Promise<void> {
     disposed = true;
     if (rafId !== null) cancelAnimationFrame(rafId);
     window.removeEventListener('pointermove', onPointerActivity);
+    window.removeEventListener('keydown', skipArrival, true);
+    canvas.removeEventListener('click', onCoverClick);
+    curtain.removeEventListener('click', onCoverClick);
+    tilt.stop();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('orientationchange', handleResize);
     reducedMotionMq.removeEventListener('change', handleMqChange);

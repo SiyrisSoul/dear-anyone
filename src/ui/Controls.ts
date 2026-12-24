@@ -1,4 +1,5 @@
 import type { AppMode, TrackId, TrackMeta } from '../types.ts';
+import type { TiltState } from '../scene/DeskTilt.ts';
 
 export interface ControlsCallbacks {
   onOpenJournal: () => void;
@@ -13,6 +14,7 @@ export interface ControlsCallbacks {
   onTogglePlayBoth: () => void;
   onToggleTranscript: () => void;
   onToggleReducedMotion: () => void;
+  onToggleTilt: () => void;
   onReturnToCover: () => void;
   onReplay: () => void;
   onContinueToNext: () => void;
@@ -27,7 +29,7 @@ export interface ControlsOptions {
   callbacks: ControlsCallbacks;
 }
 
-const IDLE_DIM_DELAY_MS = 3500;
+const IDLE_DIM_DELAY_MS = 2400;
 
 const ICONS = {
   replay: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10A8 8 0 1 1 5 16" stroke="currentColor" stroke-width="1.65" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -80,6 +82,7 @@ export class Controls {
   private endedVisible = false;
   private openPopover: 'track' | 'calibration' | null = null;
   private idleTimer: number | null = null;
+  private intimatePassage = false;
   private noticeTimer: number | null = null;
   private currentLineIndex: number | null = null;
   private currentTrackOffsetMs = 0;
@@ -103,6 +106,8 @@ export class Controls {
   private readonly playPauseBtn: HTMLButtonElement;
   private readonly seekInput: HTMLInputElement;
   private readonly timeReadout: HTMLElement;
+  private readonly elapsedReadout: HTMLElement;
+  private readonly totalReadout: HTMLElement;
   private readonly trackPickerBtn: HTMLButtonElement;
   private readonly trackPopover: HTMLElement;
   private readonly trackOptionButtons: Map<TrackId, HTMLButtonElement> = new Map();
@@ -120,6 +125,8 @@ export class Controls {
   private readonly phraseOffsetReadout: HTMLElement;
   private readonly phraseOffsetSlider: HTMLInputElement;
   private readonly motionBtn: HTMLButtonElement;
+  private readonly tiltBtn: HTMLButtonElement;
+  private tilt: TiltState = 'unavailable';
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly endedPromptEl: HTMLElement;
   private readonly endedContinueBtn: HTMLButtonElement;
@@ -135,7 +142,7 @@ export class Controls {
     this.fullscreenSupported = Boolean(document.fullscreenEnabled);
 
     this.rootEl = document.createElement('div');
-    this.rootEl.className = 'ui-layer';
+    this.rootEl.className = 'ui-layer is-arriving';
     // Announce changes of song or playback state, never the per-frame clock.
     this.statusEl = document.createElement('div');
     this.statusEl.className = 'sr-only';
@@ -143,13 +150,13 @@ export class Controls {
     this.statusEl.setAttribute('aria-atomic', 'true');
     this.rootEl.append(this.statusEl);
 
-    // Cinematic Archival Loading Curtain
+    // Keep the first-paint element in place across hydration so its animation continues.
     this.bootCurtainEl = this.container.querySelector<HTMLElement>('.boot-curtain')!;
     this.bootTrackEl = this.bootCurtainEl.querySelector('.boot-track') as HTMLElement;
     this.bootFillEl = this.bootCurtainEl.querySelector('.boot-track-fill') as HTMLElement;
     this.bootStatusEl = this.bootCurtainEl.querySelector('.boot-status') as HTMLElement;
 
-    // Diegetic Live-3D Cover Overlay (transparent over the live sunlit 3D journal)
+    // Index slip resting below the closed journal.
     this.coverEl = document.createElement('section');
     this.coverEl.className = 'cover-overlay';
     this.coverEl.setAttribute('aria-label', 'Dear Anyone');
@@ -164,14 +171,9 @@ export class Controls {
     this.coverEl.innerHTML = `
       <h1 class="sr-only">Dear Anyone</h1>
       <div class="cover-scrim" aria-hidden="true"></div>
-      <div class="cover-imprint">
-        <svg viewBox="0 0 138 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round">
-          <path d="M1 12h44m48 0h44M49 12l2-2 2 2-2 2Zm36 0 2-2 2 2-2 2Z" opacity=".65"/>
-          <path d="M59 5h20v14H59z M59 5l10 8 10-8M59 19l7-8M79 19l-7-8"/>
-        </svg>
-        A journal in two songs
-      </div>
+      <span class="sr-only">A journal in two songs</span>
       <div class="cover-margin">
+        <span class="cover-clip" aria-hidden="true"></span>
         <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="Open journal" aria-keyshortcuts="Space K">
           ${ICONS.play}<span>Open journal</span>
         </button>
@@ -261,7 +263,8 @@ export class Controls {
           value="0"
           aria-label="Seek" aria-keyshortcuts="ArrowLeft ArrowRight J L"
         />
-        <span class="time-readout" aria-label="Elapsed and total time">00:00 / 00:00</span>
+        <span class="ctrl-current-title" aria-hidden="true"></span>
+        <span class="time-readout" aria-label="Elapsed and total time"><span class="time-elapsed">00:00</span><span class="time-total"> / 00:00</span></span>
       </div>
 
       <button type="button" class="ctrl-btn ctrl-mute" data-action="toggle-volume" aria-label="Mute" aria-keyshortcuts="M" title="Mute (M)">
@@ -288,6 +291,7 @@ export class Controls {
         </div>
         <button type="button" class="settings-toggle" data-action="toggle-play-both" aria-pressed="false">Play both songs</button>
         <button type="button" class="settings-toggle" data-action="toggle-motion" aria-pressed="false">Reduced motion</button>
+        <button type="button" class="settings-toggle" data-action="toggle-tilt" hidden aria-pressed="false">Tilt to look around</button>
         <div class="calib-header">
           <span class="calib-title">Timing offset</span>
           <button type="button" class="calib-reset" data-action="calib-reset">Reset</button>
@@ -330,6 +334,8 @@ export class Controls {
     this.playPauseBtn = this.barEl.querySelector('[data-action="toggle-play"]') as HTMLButtonElement;
     this.seekInput = this.barEl.querySelector('#journal-seek-slider') as HTMLInputElement;
     this.timeReadout = this.barEl.querySelector('.time-readout') as HTMLElement;
+    this.elapsedReadout = this.barEl.querySelector('.time-elapsed') as HTMLElement;
+    this.totalReadout = this.barEl.querySelector('.time-total') as HTMLElement;
     this.trackPickerBtn = this.barEl.querySelector('[data-action="toggle-track-popover"]') as HTMLButtonElement;
     this.trackPopover = this.barEl.querySelector('.ctrl-popover--tracks') as HTMLElement;
     this.playBothBtn = this.barEl.querySelector('[data-action="toggle-play-both"]') as HTMLButtonElement;
@@ -348,6 +354,7 @@ export class Controls {
     this.phraseOffsetSlider = this.barEl.querySelector('[data-calib="phrase-slider"]') as HTMLInputElement;
     this.motionBtn = this.barEl.querySelector('[data-action="toggle-motion"]') as HTMLButtonElement;
     this.fullscreenBtn = this.barEl.querySelector('[data-action="toggle-fullscreen"]') as HTMLButtonElement;
+    this.tiltBtn = this.barEl.querySelector('[data-action="toggle-tilt"]') as HTMLButtonElement;
 
     this.barEl.querySelectorAll<HTMLButtonElement>('[data-track-select]').forEach((btn) => {
       const id = btn.dataset.trackSelect as TrackId;
@@ -356,7 +363,6 @@ export class Controls {
 
     this.barEl.querySelector('.controls-transport')!.after(this.endedPromptEl);
     this.rootEl.append(
-      this.bootCurtainEl,
       this.coverEl,
       this.loadingEl,
       this.noticeEl,
@@ -387,6 +393,7 @@ export class Controls {
 
     document.addEventListener('keydown', this.handleKeyDown);
     document.addEventListener('pointerdown', this.dismissOutside);
+    document.addEventListener('pointerdown', this.handleUserActivity, { passive: true });
     document.addEventListener('pointermove', this.handleUserActivity, { passive: true });
     document.addEventListener('touchstart', this.handleUserActivity, { passive: true });
     document.addEventListener('focusin', this.handleFocus);
@@ -473,6 +480,9 @@ export class Controls {
       case 'toggle-motion':
         this.callbacks.onToggleReducedMotion();
         break;
+      case 'toggle-tilt':
+        this.callbacks.onToggleTilt();
+        break;
       case 'toggle-fullscreen':
         this.toggleFullscreen();
         break;
@@ -555,7 +565,9 @@ export class Controls {
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (document.querySelector('dialog[open]') || event.isComposing) return;
-    if (!this.bootDone || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!this.bootDone) return;
+    if (this.mode === 'playing') this.wakeControls();
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
     if (event.repeat && /^(?: |k|m|r|f|t|escape)$/i.test(event.key)) {
       event.preventDefault();
@@ -785,6 +797,7 @@ export class Controls {
     }
 
     if (isCover) {
+      this.barEl.classList.remove('is-dimmed');
       this.closePopovers();
       this.hideEndedPrompt();
       if (this.idleTimer !== null) {
@@ -812,6 +825,7 @@ export class Controls {
     }
     const title = this.trackPickerBtn.querySelector('.ctrl-song-title');
     if (title) title.textContent = track?.title ?? '';
+    this.barEl.querySelector('.ctrl-current-title')!.textContent = track?.title ?? '';
     this.trackPickerBtn.title = `Select song · ${track?.title ?? ''}`;
     this.trackPickerBtn.setAttribute('aria-label', this.trackPickerBtn.title);
     this.trackOptionButtons.forEach((btn, id) => {
@@ -834,7 +848,8 @@ export class Controls {
     const text = `${elapsed} / ${total}`;
     if (this.timeReadout.textContent !== text || !this.seekInput.hasAttribute('aria-valuetext')) {
       this.seekInput.setAttribute('aria-valuetext', `${spokenTime(safeTime)} of ${spokenTime(durationSec)}`);
-      this.timeReadout.textContent = text;
+      this.elapsedReadout.textContent = elapsed;
+      this.totalReadout.textContent = ' / ' + total;
     }
   }
 
@@ -859,6 +874,8 @@ export class Controls {
   public finishBoot(immediate = false): void {
     if (this.disposed) return;
     this.bootDone = true;
+    if (immediate) this.coverEl.classList.add('is-immediate');
+    this.rootEl.classList.remove('is-arriving');
     this.coverEl.inert = this.mode !== 'cover';
     this.bootProgress = 1;
     this.bootFillEl.style.transform = 'scaleX(1)';
@@ -880,6 +897,7 @@ export class Controls {
       window.requestAnimationFrame(() => {
         if (this.disposed) return;
         this.bootCurtainEl.classList.remove('is-immediate');
+        this.coverEl.classList.remove('is-immediate');
       });
     }
   }
@@ -920,6 +938,14 @@ export class Controls {
   public setTime(timeSec: number, durationSec: number): void {
     this.currentTime = timeSec;
     this.duration = durationSec;
+    // The two codas and the quiet second verse leave the desk light lower.
+    // This only affects an idle player, never a paused or focused control.
+    const intimate = this.trackId === 'track1' ? timeSec >= 244.48
+      : timeSec >= 243 || (timeSec >= 66.26 && timeSec <= 92.61);
+    if (this.intimatePassage !== intimate) {
+      this.intimatePassage = intimate;
+      this.barEl.classList.toggle('is-intimate', intimate);
+    }
     if (!this.isSeeking) {
       this.updateSeekVisuals(timeSec, durationSec);
     }
@@ -961,6 +987,20 @@ export class Controls {
     this.motionBtn.classList.toggle('is-active', enabled);
     this.motionBtn.setAttribute('aria-pressed', String(enabled));
     this.motionBtn.setAttribute('aria-label', 'Reduced motion');
+    this.setTilt(this.tilt);
+  }
+
+  public setTilt(state: TiltState): void {
+    this.tilt = state;
+    const enabled = state === 'on' && !this.reducedMotion;
+    this.tiltBtn.hidden = state === 'unavailable';
+    this.tiltBtn.disabled = this.reducedMotion || state === 'pending';
+    this.tiltBtn.classList.toggle('is-active', enabled);
+    this.tiltBtn.setAttribute('aria-pressed', String(enabled));
+    this.tiltBtn.textContent = this.reducedMotion ? 'Tilt off in reduced motion'
+      : state === 'pending' ? 'Checking tilt…'
+      : state === 'denied' ? 'Retry tilt access'
+      : 'Tilt to look around';
   }
 
   public setCalibration(
@@ -1098,6 +1138,7 @@ export class Controls {
 
     document.removeEventListener('keydown', this.handleKeyDown);
     document.removeEventListener('pointerdown', this.dismissOutside);
+    document.removeEventListener('pointerdown', this.handleUserActivity);
     document.removeEventListener('pointermove', this.handleUserActivity);
     document.removeEventListener('touchstart', this.handleUserActivity);
     document.removeEventListener('focusin', this.handleFocus);

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="55" viewBox="0 0 24 55" fill="none">
+<defs>
+  <linearGradient id="rod" x1="0" y1="0" x2=".33" y2="1">
+    <stop stop-color="#976929"/><stop offset=".14" stop-color="#ffe6a8"/><stop offset=".35" stop-color="#af7a34"/><stop offset=".42" stop-color="#855b28"/><stop offset=".68" stop-color="#f5c575"/><stop offset=".84" stop-color="#fff4bb"/><stop offset="1" stop-color="#b9893c"/>
+  </linearGradient>
+  <path id="wire" d="M19 7 C19 -1 4 -1 4 9 L4 39 C4 50 17 50 17 39 L17 16 Q17 11 12 11 Q8 11 8 16 L8 36"/>
+</defs>
+<g stroke-linecap="round">
+  <use href="#wire" stroke="#3b260f" stroke-width="3.6"/>
+  <use href="#wire" stroke="url(#rod)" stroke-width="2.9"/>
+  <use href="#wire" stroke="#fff3c8" stroke-width=".73" opacity=".88" transform="translate(.65 -.47)"/>
+</g>
+</svg>

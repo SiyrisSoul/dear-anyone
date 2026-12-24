@@ -8,7 +8,8 @@ import { frameJournal, pageTextureSize } from '../scene/Framing';
 import { keepsakeLift } from '../scene/keepsakeLift';
 import type { LyricPage } from '../types';
 import { fitPage } from './fitPage';
-import { Marker, MAX_MARKS } from './Highlighter';
+import { computeWordSweepProgress, Marker, MAX_MARKS } from './Highlighter';
+import { handwriting } from './handwriting';
 
 const tracks = TRACK_LIST.map(meta => buildTrackTranscript(
   meta, JSON.parse(readFileSync('public' + meta.lyricsJsonUrl, 'utf8')),
@@ -31,6 +32,92 @@ const screens = [
 ];
 
 describe('journal typesetting', () => {
+  it('keeps the two hands distinct and stable as the same words recur', () => {
+    const [first, reply] = tracks;
+    for (const track of tracks) {
+      for (const line of track.lines) {
+        const hand = handwriting(line);
+        expect(line.trackId).toBe(track.trackId);
+        expect(hand).toEqual(handwriting(line));
+        expect(hand.words.map(w => w.text)).toEqual(line.words.map(w => w.text));
+        expect(hand.words.every(w => w.pressure >= 0 && w.pressure <= 1)).toBe(true);
+      }
+    }
+    const chorus = first.lines.filter(l => l.text === 'I wrote you here instead').map(handwriting);
+    expect(chorus[0].family).toBe(chorus[1].family);
+    expect(chorus[0].words.map(w => w.tilt)).not.toEqual(chorus[1].words.map(w => w.tilt));
+
+    const bridge = reply.stanzas.find(lines => lines[0].text === 'You want something specific')!;
+    expect(bridge).toHaveLength(8);
+    expect(bridge.at(-1)?.text).toBe('It burns brighter again');
+    expect(bridge.every(l => l.voice === 'male')).toBe(true);
+    expect(handwriting(bridge[0]).family).not.toBe(chorus[0].family);
+    expect(handwriting(bridge[0]).words[0].unsteady)
+      .toBeGreaterThan(handwriting(bridge.at(-1)!).words[0].unsteady);
+  });
+
+  it('reacts to phrasing without changing the words or their timings', () => {
+    const line = tracks[1].lines.find(l => l.text === "I'm scared I'll get it wrong")!;
+    const before = structuredClone(line);
+    const {words} = handwriting(line);
+    const adjusted = structuredClone(line);
+    const word = adjusted.words[1];
+    word.end_s = word.start_s + .08;
+    const fast = handwriting(adjusted).words[1];
+    expect(fast.pressure).toBeLessThan(words[1].pressure);
+    expect(fast.stretch).toBeLessThan(words[1].stretch);
+    expect(line).toEqual(before);
+  });
+
+  it('never jumps across the hesitation, even when lyrics are offset', () => {
+    const word = tracks[0].lines.flatMap(l => l.words).find(w => w.cueTag === 'hesitate-call')!;
+    let progress = 0;
+    for (let frame = 0; frame <= 240; frame++) {
+      const time = word.start_s + (word.end_s - word.start_s) * frame / 240;
+      const sweep = computeWordSweepProgress(word, time, frame > 110 && frame < 150);
+      expect(sweep.progress).toBeGreaterThanOrEqual(progress);
+      expect(sweep.progress - progress).toBeLessThan(.02);
+      progress = sweep.progress;
+    }
+    expect(progress).toBeCloseTo(1);
+  });
+
+  it('marks the exact onset when seeking and clears the reveal on a reverse seek', () => {
+    const page = tracks[0].pages.at(-1)!;
+    const sheet = fitPage(measure as unknown as CanvasRenderingContext2D,
+      page, 'last', 1536, 1536, 768, false, () => ({ cssFamily: 'serif', weight: 400 }));
+    const marker = new Marker();
+    const row = sheet.visualLines.findIndex(r => r.words[0].word.text === 'Why');
+    const at = sheet.visualLines[row].start_s;
+    marker.update(sheet, at, false);
+    expect(marker.strokes[row].y).toBeGreaterThan(marker.strokes[row].x);
+    expect(marker.pigment[row - 1].x).toBeGreaterThan(.8);
+    marker.ink[row] = .1;
+    marker.update(sheet, at - .001, false);
+    expect(marker.ink[row]).toBeGreaterThan(1);
+    expect(marker.strokes[row].y).toBeLessThan(0);
+  });
+
+  it('leaves a single dry seam in the same place through the second word', () => {
+    const page = tracks[1].pages.find(p => p.lines.some(l => l.text.includes('space bar')))!;
+    const sheet = fitPage(measure as unknown as CanvasRenderingContext2D,
+      page, 'dry', 1536, 1536, 768, false, () => ({ cssFamily: 'serif', weight: 400 }));
+    const marker = new Marker();
+    const row = sheet.visualLines.findIndex(r => r.words.some(w => w.word.text === 'space'));
+    const {words} = sheet.visualLines[row];
+    const space = words.find(w => w.word.text === 'space')!;
+    const bar = words.find(w => w.word.text === 'bar')!;
+    marker.update(sheet, space.word.end_s, false);
+    const {z: seam, w: width} = marker.pigment[row];
+    expect(width).toBeGreaterThan(0);
+    const center = (seam + width / 2) * sheet.widthPx;
+    expect(center).toBeGreaterThan(space.x + space.width);
+    expect(center).toBeLessThan(bar.x);
+    marker.update(sheet, bar.word.end_s, false);
+    expect(marker.pigment[row].z).toBe(seam);
+    expect(marker.pigment[row].w).toBe(width);
+  });
+
   it.each(screens)('keeps both recordings whole at %i × %i', (width, height, controls) => {
     const side = height === 390 ? 44 : 0;
     const frame = frameJournal(width, height, { controls, cover: controls + 32, left: side, right: side, top: 0 });
@@ -44,7 +131,7 @@ describe('journal typesetting', () => {
     );
 
     for (const track of tracks) {
-      const sheets = readingPages(track, page => layout(page).minLyricCssPx >= 17.5).pages;
+      const sheets = readingPages(track, page => layout(page).minLyricCssPx >= 18).pages;
       const ids = sheets.flatMap(page => layout(page).visualLines.flatMap(l => l.words.map(w => w.word.id)));
       expect(ids).toEqual(track.lines.flatMap(line => line.words.map(w => w.id)));
       let end = 0;

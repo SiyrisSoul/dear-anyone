@@ -568,6 +568,8 @@ export class DeskEnvironment {
     const narrow = Math.max(1 - THREE.MathUtils.smoothstep(width, 5.05, 5.86), THREE.MathUtils.smoothstep(heightScale, 1, 1.14));
     this.pen.position.x = 2.99 + 0.24 * narrow;
     this.marker.position.x = -3.31 - 0.22 * narrow;
+    this.marker.position.y = -1.05 + .58 * (1 - THREE.MathUtils.smoothstep(heightScale, .65, .99));
+    this.pen.position.x += .28 * narrow;
   }
 
   public setHdrPipeline(enabled: boolean): void {

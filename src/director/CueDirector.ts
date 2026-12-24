@@ -83,7 +83,7 @@ function computeTrack1CueState(
   const { outgoingPageIndex, pageTurnOutProgress } = computePageTurnOut(t, page, reducedMotion);
 
   const isFinalSilence = t >= 252.23;
-  const isSparseFinal = t >= 244.48;
+  const isSparseFinal = page.layoutStyle === 'sparse-final' || t >= 244.48;
   const hesitateCallActive = t >= 58.5 && t <= 59.35;
 
   // Opening stillness: faint ghost indentations caught in diagonal amber light.
@@ -132,7 +132,7 @@ function computeTrack1CueState(
         smokeIntensity = reducedMotion ? 0 : lerp(0.18, 0.32, sheetProgress);
       }
     }
-  } else if (t < 189.06) {
+  } else if (page.start_s < 188 && page.layoutStyle !== 'spaced' && !isSparseFinal) {
     // Bridge burn climbs strictly monotonically (pageIndex 9 holds "I kept my word enough for two").
     const bridgeBurn = computeTrack1BridgeBurn(t);
     burnAmount = page.start_s < 155.2 ? Math.max(sheetProgress * 0.16, bridgeBurn) : bridgeBurn;
@@ -157,7 +157,7 @@ function computeTrack1CueState(
   } else if (!isSparseFinal) {
     // Spaced late sheets (189.06 <= t < 244.48): fresh sheet with gentle singe memory.
     burnAmount = sheetProgress * 0.04;
-    edgeBurnAmount = lerp(0.38, 0.22, smoothstep(189.06, 244.48, t));
+    edgeBurnAmount = lerp(.38, .22, smoothstep(189.06, 244.48, page.start_s));
     emberIntensity = reducedMotion ? 0 : 0.1 * (1 - smoothstep(189.0, 232.0, t));
     smokeIntensity = reducedMotion ? 0 : 0.08 * (1 - smoothstep(189.0, 224.0, t));
   } else {
@@ -302,14 +302,10 @@ function computeTrack2CueState(
       ? 0
       : clamp01(turtleVisibility * (0.34 + twinFlameWarmth * 0.52 + (isSpokenOutro ? 0.14 : 0)));
 
-  // Turtle lift choreography: gentle arrival descent & clearance arc during turning pages.
-  const arrivalLift =
-    turtleVisibility > 0 && turtleVisibility < 1 ? (1 - turtleVisibility) * 0.55 : 0;
-  const turnLift =
-    page.pageIndex > 0 && turtleVisibility > 0.1 && pageTurnOutProgress < 0.998
-      ? Math.sin(pageTurnOutProgress * Math.PI) * 0.85
-      : 0;
-  const turtleLift = reducedMotion ? 0 : clamp01(Math.max(arrivalLift, turnLift));
+  // Once the gift has landed it rests on the lower backing sheet. His
+  // shorter notes turn above it without tossing the glass or the sleeve.
+  const arrivalLift = turtleVisibility > 0 && turtleVisibility < 1 ? (1 - turtleVisibility) * .55 : 0;
+  const turtleLift = reducedMotion ? 0 : arrivalLift;
 
   // Calm resting pose offset choreography across Track 2.
   let turtlePosOffset: TurtlePosOffset;
@@ -370,7 +366,7 @@ function computeTrack2CueState(
     edgeBurnAmount = lerp(0.06, 0.12, smoothstep(92.61, 105.7, t));
     emberIntensity = 0;
     smokeIntensity = 0;
-  } else if (t < 132.4) {
+  } else if (page.start_s < 132 && t < 135.4) {
     // Chorus 2: strictly monotonic gentle corner warmth per sheet.
     burnAmount = 0.04 + sheetProgress * 0.16;
     edgeBurnAmount = lerp(0.12, 0.22, smoothstep(105.7, 132.4, t));
@@ -387,9 +383,9 @@ function computeTrack2CueState(
     edgeBurnAmount = lerp(0.12, 0.26, smoothstep(135.4, 189.4, t));
     emberIntensity = 0;
     smokeIntensity = 0;
-  } else if (t < 216.2) {
+  } else if (page.start_s >= 189 && page.start_s < 215.8) {
     // Twin-flame warmth: strictly monotonic gentle corner burn per sheet.
-    burnAmount = sheetProgress * 0.22;
+    burnAmount = sheetProgress * 0.183;
     edgeBurnAmount = lerp(0.26, 0.3, smoothstep(189.4, 216.2, t));
     emberIntensity = reducedMotion ? 0 : lerp(0.24, 0.42, sheetProgress);
     smokeIntensity = reducedMotion ? 0 : lerp(0.16, 0.26, sheetProgress);

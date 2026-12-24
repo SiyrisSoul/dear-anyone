@@ -1,4 +1,5 @@
 import { formatTime } from './Controls';
+import { markLyric, writeLyric } from './LyricInk.ts';
 import type { TrackId, TrackMeta, TrackTranscript } from '../types.ts';
 
 export interface FallbackViewOptions {
@@ -11,6 +12,7 @@ export class FallbackView {
   private readonly audioEl: HTMLAudioElement;
   private readonly statusEl: HTMLElement;
   private readonly lyricsEl: HTMLElement;
+  private readonly motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly tracks: TrackMeta[];
   private readonly transcripts: Record<TrackId, TrackTranscript>;
   private readonly trackButtons: Map<TrackId, HTMLButtonElement> = new Map();
@@ -39,7 +41,7 @@ export class FallbackView {
         <div class="fallback-meta">
           <h1 class="fallback-title">Dear Anyone</h1>
           <p class="fallback-note">
-            This browser is using the listening edition. Select a line to play from there, or
+            Select a line to play from there, or
             <a href="/static.html" class="fallback-static-link">read both songs</a>.
           </p>
           <div class="fallback-tracks" role="group" aria-label="Songs">
@@ -57,6 +59,8 @@ export class FallbackView {
       </header>
       <div class="fallback-player">
         <audio class="fallback-audio" controls preload="metadata"></audio>
+        <button class="fallback-print" type="button" aria-label="Print lettering"
+          aria-pressed="false" title="Switch to print lettering">Aa</button>
         <div class="fallback-status" role="status"></div>
       </div>
       <section class="fallback-lyrics" aria-label="Lyrics"></section>
@@ -84,6 +88,17 @@ export class FallbackView {
   private readonly handleClick = (event: MouseEvent): void => {
     const target = (event.target as HTMLElement | null)?.closest('button');
     if (!target) return;
+
+    if (target.classList.contains('fallback-print')) {
+      const rect = this.rootEl.getBoundingClientRect();
+      const center = document.elementFromPoint(rect.width / 2, rect.height / 2);
+      const line = center?.closest('.fallback-line');
+      const print = this.rootEl.classList.toggle('is-typeset');
+      target.setAttribute('aria-pressed', String(print));
+      target.title = print ? 'Switch to handwriting' : 'Switch to print lettering';
+      line?.scrollIntoView({ block: 'center' });
+      return;
+    }
 
     const trackId = target.dataset.fallbackTrack as TrackId | undefined;
     if (trackId) {
@@ -123,13 +138,18 @@ export class FallbackView {
     if (!transcript) return;
     const timeSec = this.audioEl.currentTime || 0;
 
-    let matched: number | null = null;
+    let match;
     for (const line of transcript.lines) {
       if (line.isBlank || line.text.trim().length === 0) continue;
       if (line.start_s > timeSec) break;
-      matched = timeSec <= line.end_s + 0.18 ? line.lineIndex : null;
+      match = timeSec <= line.end_s + 0.18 ? line : undefined;
     }
 
+    const matched = match?.lineIndex ?? null;
+    if (match) {
+      const btn = this.lineButtons.get(match.lineIndex);
+      if (btn) markLyric(btn, match, timeSec, this.motion.matches);
+    }
     if (matched === this.activeLineIndex) return;
     if (this.activeLineIndex !== null) {
       const prev = this.lineButtons.get(this.activeLineIndex);
@@ -193,7 +213,8 @@ export class FallbackView {
         btn.type = 'button';
         btn.className = 'fallback-line';
         btn.dataset.lineStart = String(line.start_s);
-        btn.textContent = line.text;
+        btn.dataset.time = formatTime(line.start_s);
+        writeLyric(btn, line);
         btn.setAttribute('aria-label', `${line.text}. Play from ${formatTime(line.start_s)}`);
         this.lineButtons.set(line.lineIndex, btn);
         stanzaEl.appendChild(btn);

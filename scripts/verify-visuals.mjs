@@ -164,22 +164,21 @@ async function run() {
     });
     await ctx4k.close();
 
-    // 6. Track 2 turtle lifting gracefully above a turning page
-    let liftFound = null;
-    for (const probeT of [162.8, 162.5, 162.2, 163.1, 189.6, 189.9, 174.5, 175.5]) {
+    // 6. Short reply sheets clear the resting turtle and sleeve throughout the turn.
+    const turns = [];
+    for (const probeT of [162.8, 162.5, 162.2, 163.1, 188.9, 189.1, 215.4, 215.6, 215.8]) {
       await page.evaluate((t) => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', t), probeT);
       await waitFrames(page, 4);
       const s = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-      if (s.cueState.outgoingPageIndex !== null && s.turtleLift > 0.25) {
-        liftFound = s;
-        break;
+      if (s.cueState.outgoingPageIndex !== null) {
+        turns.push({time: s.time, turn: s.pageTurnOutProgress, lift: s.turtleLift, card: s.turtleCardVisible});
       }
+      if (probeT === 215.6) await page.screenshot({path: path.join(STILLS_DIR, '06-t2-anchored-keepsakes.png')});
     }
-    await page.screenshot({ path: path.join(STILLS_DIR, '06-t2-turtle-page-turn-lift.png') });
     checks.push({
-      name: 't2_turtle_lifts_on_page_turn',
-      ok: liftFound !== null && liftFound.turtleLift > 0.25,
-      detail: liftFound ? { time: liftFound.time, page: liftFound.pageIndex, lift: Number(liftFound.turtleLift.toFixed(3)), turnOut: Number(liftFound.pageTurnOutProgress.toFixed(3)) } : 'no mid-turn lift found',
+      name: 't2_keepsakes_stay_on_backing_sheet',
+      ok: turns.some(t => t.turn > .1 && t.turn < .9) && turns.every(t => t.lift === 0 && t.card),
+      detail: turns,
     });
 
     // 7. Track 2 final answer ("I love you, too.", dead ember, green Teeny Turtle resting peacefully)

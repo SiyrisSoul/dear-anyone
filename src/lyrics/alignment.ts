@@ -553,6 +553,7 @@ export function buildTrackTranscript(
     const { voice, marginStyle } = getLineVoiceAndMargin(trackMeta.id, start_s);
 
     const line: LyricLine = {
+      trackId: trackMeta.id,
       lineIndex: i,
       stanzaIndex: entry.stanzaIndex,
       text: lineText,

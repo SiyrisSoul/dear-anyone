@@ -1,4 +1,5 @@
 import { formatTime } from './Controls';
+import { markLyric, writeLyric } from './LyricInk.ts';
 import type { TrackId, TrackMeta, TrackTranscript } from '../types.ts';
 
 export interface TranscriptDrawerCallbacks {
@@ -23,6 +24,7 @@ export class TranscriptDrawer {
   private readonly tabButtons: Map<TrackId, HTMLButtonElement> = new Map();
   private readonly closeBtn: HTMLButtonElement;
   private readonly followBtn: HTMLButtonElement;
+  private readonly printBtn: HTMLButtonElement;
   private readonly lineButtons: Map<number, HTMLButtonElement> = new Map();
 
   private open = false;
@@ -35,6 +37,7 @@ export class TranscriptDrawer {
   private reducedMotion = false;
   private disposed = false;
   private returnFocus: HTMLElement | null = null;
+  private deskInset = 0;
 
   constructor(container: HTMLElement, options: TranscriptDrawerOptions) {
     this.tracks = options.tracks;
@@ -83,6 +86,8 @@ export class TranscriptDrawer {
             ${tabsHtml}
           </div>
         </div>
+        <button type="button" class="transcript-print" data-action="toggle-print"
+          aria-label="Print lettering" aria-pressed="false" title="Switch to print lettering">Aa</button>
         <button
           type="button"
           class="transcript-close-btn"
@@ -102,16 +107,18 @@ export class TranscriptDrawer {
     this.bodyEl = this.dialogEl.querySelector('.transcript-body') as HTMLElement;
     this.followBtn = this.dialogEl.querySelector('.transcript-follow') as HTMLButtonElement;
     this.closeBtn = this.dialogEl.querySelector('[data-action="close-transcript"]') as HTMLButtonElement;
+    this.printBtn = this.dialogEl.querySelector('.transcript-print') as HTMLButtonElement;
     this.dialogEl.querySelectorAll<HTMLButtonElement>('[data-transcript-track]').forEach((btn) => {
       this.tabButtons.set(btn.dataset.transcriptTrack as TrackId, btn);
     });
 
     container.appendChild(this.dialogEl);
-    this.renderTrack(this.activeTrackId);
+    // Defer layout of hundreds of handwritten words until the reader needs it.
     this.bindEvents();
   }
 
   private bindEvents(): void {
+    window.addEventListener('resize', this.measureSheet);
     this.dialogEl.addEventListener('click', this.handleClick);
     this.dialogEl.addEventListener('keydown', this.handleKeyDown);
     this.bodyEl.addEventListener('pointerdown', this.handlePointerDown, { passive: true });
@@ -123,11 +130,24 @@ export class TranscriptDrawer {
     const target = (event.target as HTMLElement | null)?.closest('button');
     if (!target) return;
 
+    if (target === this.printBtn) {
+      // Keep the reader's place across the two very different line heights.
+      const rect = this.bodyEl.getBoundingClientRect();
+      const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      const current = this.following ? this.getCurrentButton() : undefined;
+      const anchor = current ?? center?.closest('.transcript-line');
+      const print = this.dialogEl.classList.toggle('is-typeset');
+      this.printBtn.setAttribute('aria-pressed', String(print));
+      this.printBtn.title = print ? 'Switch to handwriting' : 'Switch to print lettering';
+      anchor?.scrollIntoView({ block: 'center' });
+      return;
+    }
+
     if (target.dataset.action === 'follow-lyrics') {
       this.setFollowing(true);
-      const current = this.getCurrentButton();
+      const current = this.getCurrentButton() ?? this.nearestLine();
       if (current) this.setTabStop(current);
-      this.scrollToActiveLine(true);
+      current?.scrollIntoView({ block: 'center' });
       (current ?? this.closeBtn).focus({ preventScroll: true });
       return;
     }
@@ -208,6 +228,11 @@ export class TranscriptDrawer {
     return this.activeLineIndex === null ? undefined : this.lineButtons.get(this.activeLineIndex);
   }
 
+  private nearestLine(): HTMLButtonElement | undefined {
+    const lines = [...this.lineButtons.values()];
+    return lines.find(btn => Number(btn.dataset.lineStart) >= this.lastTime) ?? lines[lines.length - 1];
+  }
+
   // One tab stop per song keeps playback controls reachable from a long transcript.
   private setTabStop(button: HTMLButtonElement): void {
     if (this.tabStop === button) return;
@@ -265,7 +290,7 @@ export class TranscriptDrawer {
         btn.dataset.lineIndex = String(line.lineIndex);
         btn.dataset.lineStart = String(line.start_s);
         btn.dataset.time = formatTime(line.start_s);
-        btn.textContent = line.text;
+        writeLyric(btn, line);
         btn.tabIndex = -1;
         btn.setAttribute('aria-label', `${line.text}. Seek to ${btn.dataset.time}`);
         if (!this.tabStop) this.setTabStop(btn);
@@ -305,15 +330,29 @@ export class TranscriptDrawer {
     }
 
     if (open) {
-      if (this.activeTrackId !== this.playingTrackId) {
+      if (this.activeTrackId !== this.playingTrackId || !this.lineButtons.size) {
         this.renderTrack(this.playingTrackId);
+      } else {
+        this.updateTime(this.lastTime);
       }
       this.setFollowing(true);
       const active = this.getCurrentButton();
       if (active) this.setTabStop(active);
       this.closeBtn.focus({ preventScroll: true });
-      this.scrollToActiveLine(true);
+      this.measureSheet();
     }
+  }
+
+  private readonly measureSheet = (): void => {
+    if (!this.open) return;
+    const width = this.dialogEl.parentElement?.clientWidth ?? window.innerWidth;
+    this.deskInset = width >= 1150 ? width - this.dialogEl.offsetLeft : 0;
+    this.scrollToActiveLine(true);
+  };
+
+  /** Includes the safe margin on the right, measured before any slide animation. */
+  public getDeskInset(): number {
+    return this.open ? this.deskInset : 0;
   }
 
   public isOpen(): boolean {
@@ -321,8 +360,7 @@ export class TranscriptDrawer {
   }
 
   public setDisplayedTrack(trackId: TrackId): void {
-    if (this.activeTrackId === trackId) return;
-    this.renderTrack(trackId);
+    if (this.open && this.activeTrackId !== trackId) this.renderTrack(trackId);
   }
 
   public setTranscripts(transcripts: Record<TrackId, TrackTranscript>): void {
@@ -344,9 +382,7 @@ export class TranscriptDrawer {
       this.setFollowing(true);
     }
     this.playingTrackId = trackId;
-    if (this.activeTrackId !== trackId) {
-      this.renderTrack(trackId);
-    }
+    this.setDisplayedTrack(trackId);
   }
 
   public setReducedMotion(enabled: boolean): void {
@@ -356,17 +392,23 @@ export class TranscriptDrawer {
   public updateTime(timeSec: number): void {
     if (this.disposed) return;
     this.lastTime = timeSec;
+    if (!this.open) return;
     const transcript = this.transcripts[this.playingTrackId];
     if (!transcript || this.activeTrackId !== this.playingTrackId) return;
 
     // Select the newest line even where the previous syllable overlaps its entrance.
-    let matchedLine: number | null = null;
+    let match;
     for (const line of transcript.lines) {
       if (line.isBlank || !line.text.trim()) continue;
       if (line.start_s > timeSec) break;
-      matchedLine = timeSec - line.end_s < 4.5 ? line.lineIndex : null;
+      match = timeSec - line.end_s < 4.5 ? line : undefined;
     }
 
+    const matchedLine = match?.lineIndex ?? null;
+    if (match) {
+      const btn = this.lineButtons.get(match.lineIndex);
+      if (btn) markLyric(btn, match, timeSec, this.reducedMotion);
+    }
     if (matchedLine === this.activeLineIndex) return;
 
     if (this.activeLineIndex !== null) {
@@ -406,6 +448,7 @@ export class TranscriptDrawer {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    window.removeEventListener('resize', this.measureSheet);
     this.dialogEl.removeEventListener('click', this.handleClick);
     this.dialogEl.removeEventListener('keydown', this.handleKeyDown);
     this.bodyEl.removeEventListener('pointerdown', this.handlePointerDown);

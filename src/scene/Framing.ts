@@ -32,8 +32,8 @@ export function frameJournal(width: number, height: number, insets: Insets = NO_
     availableHeight * 0.85 / heightScale,
   ));
   const coverWidth = Math.max(1, Math.min(
-    availableWidth * 0.847,
-    (height - insets.top - insets.cover) * 0.848,
+    availableWidth * (heightScale > 1.2 ? 0.766 : 0.799),
+    (height - insets.top - insets.cover) * (height < 500 ? .782 : .804) / heightScale,
   ));
   return { pageWidth, coverWidth, heightScale, insets };
 }

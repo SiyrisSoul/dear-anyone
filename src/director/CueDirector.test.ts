@@ -165,7 +165,7 @@ describe('CueDirector', () => {
     expect(b170.smokeIntensity).toBeGreaterThanOrEqual(0.68);
   });
 
-  it('keeps Track 2 page-turn-out and turtleLift choreographed cleanly', () => {
+  it('turns his reply above the resting keepsakes', () => {
     const page = makeDummyPage('track2', 12, 165.0, 180.0);
 
     const midTurn = computeCueState('track2', page.displayStart_s + 0.55, page, 0.4, false);
@@ -173,7 +173,7 @@ describe('CueDirector', () => {
     expect(midTurn.pageTurnOutProgress).toBeGreaterThan(0.3);
     expect(midTurn.pageTurnOutProgress).toBeLessThan(0.7);
     expect(midTurn.pageTurnProgress).toBe(0);
-    expect(midTurn.turtleLift).toBeGreaterThan(0.4);
+    expect(midTurn.turtleLift).toBe(0);
 
     const settled = computeCueState('track2', page.displayStart_s + 1.5, page, 0.4, false);
     expect(settled.outgoingPageIndex).toBeNull();

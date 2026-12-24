@@ -65,6 +65,7 @@ export interface PrintedWord {
 }
 
 export interface LyricLine {
+  trackId?: TrackId;
   lineIndex: number;
   stanzaIndex: number;
   text: string;

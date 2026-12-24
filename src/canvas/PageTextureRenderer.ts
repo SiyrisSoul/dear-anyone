@@ -4,6 +4,8 @@
 
 import * as THREE from 'three';
 import { fitPage } from './fitPage';
+import { FALLBACK_HAND, hands, penFamily, type PenWord } from './handwriting';
+import { writeLine } from './ink';
 import type {
   CueState,
   LyricLine,
@@ -22,19 +24,13 @@ import {
   PAPER_PALETTE,
 } from './PaperGrain';
 
-const FONT_FALLBACK_STACK = `'Segoe Print', 'Bradley Hand', Georgia, serif`;
 const PROTECT_SIZE = 256;
 
 export interface VisualWordSpan {
   word: PrintedWord;
   x: number;
   width: number;
-  height: number;
-  /** Subtle deterministic human baseline drift & tilt */
-  baselineJitter: number;
-  tiltRad: number;
-  /** Extra letter spacing override (used for 'run-together') */
-  tightSpacing: boolean;
+  pen: PenWord;
 }
 
 export interface VisualLineLayout {
@@ -45,6 +41,8 @@ export interface VisualLineLayout {
   marginStyle: LyricLine['marginStyle'];
   x: number;
   baselineY: number;
+  inkRise: number;
+  inkDrop: number;
   width: number;
   fontSize: number;
   fontFamily: string;
@@ -70,6 +68,8 @@ export interface PageLayout {
   headingX: number;
   headingBaselineY: number;
   lineSpacing: number;
+  /** Position of the baseline inside a row, measured from its top. */
+  inkBias: number;
   marginLeft: number;
   marginRight: number;
   visualLines: VisualLineLayout[];
@@ -89,37 +89,9 @@ export interface PageTextureUpdateResult {
   layout: PageLayout;
 }
 
-function getFontSpec(voice: VoiceKind, fontsFailed: boolean, isHeading = false): {
-  family: string;
-  weight: number;
-  cssFamily: string;
-} {
-  if (fontsFailed) {
-    return {
-      family: 'fallback',
-      weight: isHeading ? 600 : voice === 'male' ? 500 : 600,
-      cssFamily: FONT_FALLBACK_STACK,
-    };
-  }
-  if (isHeading) {
-    return {
-      family: 'Marck Script',
-      weight: 400,
-      cssFamily: `'Marck Script', ${FONT_FALLBACK_STACK}`,
-    };
-  }
-  if (voice === 'male') {
-    return {
-      family: 'Kalam',
-      weight: 400,
-      cssFamily: `'Kalam', ${FONT_FALLBACK_STACK}`,
-    };
-  }
-  return {
-    family: 'Caveat',
-    weight: 600,
-    cssFamily: `'Caveat', ${FONT_FALLBACK_STACK}`,
-  };
+function getFontSpec(voice: VoiceKind, failed: boolean, heading = false) {
+  if (failed) return { cssFamily: FALLBACK_HAND, weight: 500 };
+  return { cssFamily: penFamily(heading ? 'whisper-cover' : voice), weight: 400 };
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -137,27 +109,19 @@ function getAnisotropy(tier: QualityTier): number {
   return 2;
 }
 
-/** Draw a faint rounded rectangle path (Safari-safe helper). */
-function traceRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
+function pageTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  return texture;
+}
+
+// Protect every unsung word. The hold clears gradually after the last vowel.
+function protection(end: number, time: number): number {
+  const t = clamp((end + 2.10 - time) / .75, 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 /**
@@ -177,7 +141,7 @@ function drawEmbossedOpeningLoops(
   const phrases = ['Dear Anyone,', 'please stay', 'I wrote it here', 'quietly'];
 
   ctx.save();
-  ctx.font = `600 ${Math.round(52 * scale)}px 'Caveat', ${FONT_FALLBACK_STACK}`;
+  ctx.font = `400 ${Math.round(51 * scale)}px ${penFamily('female')}`;
   ctx.textBaseline = 'alphabetic';
 
   const alpha = Math.min(0.11, amount * 0.1);
@@ -275,6 +239,10 @@ export class PageTextureRenderer {
   private colorCtx: CanvasRenderingContext2D;
   private colorTexture: THREE.CanvasTexture;
 
+  /** Clean stationery behind the writing hand on the active page. */
+  private paperCtx: CanvasRenderingContext2D;
+  public paperTexture: THREE.CanvasTexture;
+
   private protectCanvas: HTMLCanvasElement;
   private protectCtx: CanvasRenderingContext2D;
   private protectTexture: THREE.CanvasTexture;
@@ -304,14 +272,12 @@ export class PageTextureRenderer {
     }
     this.colorCtx = cCtx;
 
-    this.colorTexture = new THREE.CanvasTexture(this.colorCanvas);
-    this.colorTexture.colorSpace = THREE.SRGBColorSpace;
-    this.colorTexture.flipY = true;
-    this.colorTexture.minFilter = THREE.LinearMipmapLinearFilter;
-    this.colorTexture.magFilter = THREE.LinearFilter;
-    this.colorTexture.generateMipmaps = true;
-    this.colorTexture.wrapS = THREE.ClampToEdgeWrapping;
-    this.colorTexture.wrapT = THREE.ClampToEdgeWrapping;
+    this.colorTexture = pageTexture(this.colorCanvas);
+
+    const paper = createOffscreenCanvas(1, 1).getContext('2d');
+    if (!paper) throw new Error('Could not initialize un-inked paper for PageTextureRenderer');
+    this.paperCtx = paper;
+    this.paperTexture = pageTexture(paper.canvas);
 
     this.protectCanvas = createOffscreenCanvas(PROTECT_SIZE, PROTECT_SIZE);
     const pCtx = this.protectCanvas.getContext('2d');
@@ -343,51 +309,21 @@ export class PageTextureRenderer {
       return this.fontLoadPromise;
     }
 
-    const loadTask = (async () => {
-      try {
-        const requests = [
-          document.fonts.load(`600 48px 'Caveat'`),
-          document.fonts.load(`400 44px 'Kalam'`),
-          document.fonts.load(`400 52px 'Marck Script'`),
-        ];
-        await Promise.allSettled(requests);
-        await document.fonts.ready;
-
-        const hasCaveat = document.fonts.check(`600 48px 'Caveat'`);
-        const hasKalam = document.fonts.check(`400 44px 'Kalam'`);
-        if (!hasCaveat && !hasKalam) {
-          this.fontsFailed = true;
-          return false;
-        }
-        // Clear layout cache so first render after font load uses true font metrics
-        this.layoutCache.clear();
-        this.lastRenderKey = '';
-        return true;
-      } catch {
-        this.fontsFailed = true;
-        return false;
-      }
-    })();
-
-    const timeoutTask = new Promise<boolean>((resolve) => {
-      window.setTimeout(() => {
-        if (!this.fontsFailed && typeof document !== 'undefined' && 'fonts' in document) {
-          const ready =
-            document.fonts.check(`600 48px 'Caveat'`) ||
-            document.fonts.check(`400 44px 'Kalam'`);
-          if (!ready) {
-            this.fontsFailed = true;
-            this.layoutCache.clear();
-            this.lastRenderKey = '';
-          }
-          resolve(ready);
-          return;
-        }
-        resolve(!this.fontsFailed);
-      }, timeoutMs);
+    // Freeze the fallback after timeout. A late font must never change the
+    // ink after the marker has measured its advances for the current page.
+    const faceLoads = Object.values(hands).map(hand => document.fonts.load("400 48px '" + hand.font + "'"));
+    const ready = Promise.all(faceLoads).then(faces => faces.every(f => f.length > 0), () => false);
+    this.fontLoadPromise = new Promise<boolean>(resolve => {
+      const timer = window.setTimeout(() => resolve(false), timeoutMs);
+      ready.then(loaded => {
+        window.clearTimeout(timer);
+        resolve(loaded);
+      });
+    }).then(loaded => {
+      this.fontsFailed = !loaded;
+      this.invalidate();
+      return loaded;
     });
-
-    this.fontLoadPromise = Promise.race([loadTask, timeoutTask]);
     return this.fontLoadPromise;
   }
 
@@ -462,7 +398,7 @@ export class PageTextureRenderer {
 
     // The mask can change while the ink and paper stay perfectly still.
     const protectKey = layout.pageKey + ':' + layout.visualLines.map(l =>
-      Math.round(clamp((l.end_s + 1.65 - trackTime) / 0.30, 0, 1) * 18)
+      Math.round(protection(l.end_s, trackTime) * 32)
     ).join('.');
     if (protectKey !== this.lastProtectKey) {
       this.drawProtectMask(this.protectCtx, layout, trackTime);
@@ -489,14 +425,7 @@ export class PageTextureRenderer {
       this.colorCanvas.width = w;
       this.colorCanvas.height = h;
       this.colorTexture.dispose();
-      this.colorTexture = new THREE.CanvasTexture(this.colorCanvas);
-      this.colorTexture.colorSpace = THREE.SRGBColorSpace;
-      this.colorTexture.flipY = true;
-      this.colorTexture.minFilter = THREE.LinearMipmapLinearFilter;
-      this.colorTexture.magFilter = THREE.LinearFilter;
-      this.colorTexture.generateMipmaps = true;
-      this.colorTexture.wrapS = THREE.ClampToEdgeWrapping;
-      this.colorTexture.wrapT = THREE.ClampToEdgeWrapping;
+      this.colorTexture = pageTexture(this.colorCanvas);
     }
 
     const aniso = getAnisotropy(qualityTier);
@@ -571,6 +500,22 @@ export class PageTextureRenderer {
       ctx.restore();
     }
 
+    // Copy the rules, heading and debossing just before ink goes down. A
+    // turning page has its own canvas and must never replace the current
+    // page's clean stationery. Cached frames skip both layers together.
+    if (ctx === this.colorCtx) {
+      const canvas = this.paperCtx.canvas;
+      const width = Math.round(w * .65), height = Math.round(h * .65);
+      if (canvas.width !== width || canvas.height !== height) {
+        this.paperTexture.dispose();
+        canvas.width = width;
+        canvas.height = height;
+        this.paperTexture = pageTexture(canvas);
+      }
+      this.paperCtx.drawImage(ctx.canvas, 0, 0, width, height);
+      this.paperTexture.needsUpdate = true;
+    }
+
     // The salutation follows the same slant as the cover lettering. Keep
     // the rules horizontal. The moving pigment uses this exact transform.
     ctx.save();
@@ -579,96 +524,52 @@ export class PageTextureRenderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    for (let i = 0; i < layout.visualLines.length; i++) {
-      const vl = layout.visualLines[i];
-      ctx.font = `${vl.fontWeight} ${vl.fontSize}px ${vl.fontFamily}`;
-
-      const isMale = vl.voice === 'male';
-      const inkColor = isMale ? PAPER_PALETTE.inkMale : PAPER_PALETTE.inkFemale;
-      const baseAlpha = vl.voice === 'whisper-cover' ? 0.86 : isMale ? 0.96 : 0.93;
-
-      for (let wi = 0; wi < vl.words.length; wi++) {
-        const ws = vl.words[wi];
-        const isFinalLove = ws.word.cueTag === 'final-love-you';
-
-        ctx.save();
-        ctx.translate(ws.x, vl.baselineY + ws.baselineJitter);
-        if (Math.abs(ws.tiltRad) > 0.001) {
-          ctx.rotate(ws.tiltRad);
-        }
-
-        // Subtle dry fountain-pen edge bleed halo for extra physical realism
-        ctx.fillStyle = inkColor;
-        ctx.globalAlpha = isFinalLove ? 0.98 : baseAlpha;
-
-        if (ws.tightSpacing) {
-          ctx.scale(0.91, 1);
-        }
-
-        ctx.fillText(ws.word.text, 0, 0);
-
-        // Give his Track 2 Kalam reply slightly firmer pen pressure (echoing a second hand!)
-        if (isMale || isFinalLove) {
-          ctx.strokeStyle = inkColor;
-          ctx.lineWidth = Math.max(0.35, vl.fontSize * (isFinalLove ? 0.011 : 0.008));
-          ctx.globalAlpha = isFinalLove ? 0.34 : 0.24;
-          ctx.strokeText(ws.word.text, 0, 0);
-        }
-
-        ctx.restore();
-      }
-    }
+    for (const line of layout.visualLines) writeLine(ctx, line, layout.fontsFailed);
 
     ctx.restore();
   }
 
   /**
-   * Encodes text burn-protection mask (256×256, NoColorSpace, flipY=true).
-   * White (1.0) = protected from burn. Every line with trackTime < line.end_s + 1.35
-   * is painted with a soft padded white rounded rectangle, fading gently to 0 by +1.65s.
+   * Soft overlapping washes follow each word. Irregular falloff keeps the
+   * advancing char from tracing a rectangle around the remaining lines.
    */
   private drawProtectMask(
     ctx: CanvasRenderingContext2D,
     layout: PageLayout,
-    trackTime: number
+    trackTime: number,
   ): void {
-    const sx = PROTECT_SIZE / layout.widthPx;
-    const sy = PROTECT_SIZE / layout.heightPx;
-
+    const {widthPx: w, heightPx: h, writingSlope} = layout;
     ctx.save();
-    ctx.fillStyle = '#000000';
+    ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, PROTECT_SIZE, PROTECT_SIZE);
+    ctx.scale(PROTECT_SIZE / w, PROTECT_SIZE / h);
+    if (writingSlope) ctx.transform(1, -writingSlope, 0, 1, 0, w * writingSlope * .5);
 
-    for (let i = 0; i < layout.visualLines.length; i++) {
-      const vl = layout.visualLines[i];
-      const holdUntil = vl.end_s + 1.35;
-      const fadeEnd = vl.end_s + 1.65;
-      if (trackTime >= fadeEnd) continue;
-
-      const strength =
-        trackTime < holdUntil
-          ? 1.0
-          : clamp(1 - (trackTime - holdUntil) / (fadeEnd - holdUntil), 0, 1);
-
-      const padX = Math.max(24, vl.fontSize * 0.65) * sx;
-      const padTop = vl.fontSize * 0.92 * sy;
-      const padBot = vl.fontSize * 0.48 * sy;
-
-      const rx = clamp(vl.x * sx - padX, 0, PROTECT_SIZE);
-      const ry = clamp(vl.baselineY * sy - padTop, 0, PROTECT_SIZE);
-      const rw = clamp(vl.width * sx + padX * 2, 0, PROTECT_SIZE - rx);
-      const rh = clamp(padTop + padBot, 0, PROTECT_SIZE - ry);
-
-      ctx.save();
+    const wash = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    wash.addColorStop(0, '#fff');
+    wash.addColorStop(.32, 'rgba(255,255,255,.88)');
+    wash.addColorStop(.62, 'rgba(255,255,255,.38)');
+    wash.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = wash;
+    for (const line of layout.visualLines) {
+      const strength = protection(line.end_s, trackTime);
+      if (!strength) continue;
       ctx.globalAlpha = strength;
-      ctx.shadowColor = '#ffffff';
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = '#ffffff';
-      traceRoundedRect(ctx, rx, ry, rw, rh, 6);
-      ctx.fill();
-      ctx.restore();
+      const em = line.fontSize;
+      const rng = mulberry32(line.seed);
+      for (const {pen, x, width} of line.words) {
+        const count = Math.ceil(width / (1.72 * em));
+        for (let i = 0; i < count; i++) {
+          const px = x + width * (i + .5) / count;
+          const py = line.baselineY + em * (pen.offset - .30 + .21 * rng());
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(em * (1.89 + .62 * rng()), em * (1.93 + .66 * rng()));
+          ctx.fillRect(-1, -1, 2, 2);
+          ctx.restore();
+        }
+      }
     }
-
     ctx.restore();
   }
 
@@ -825,6 +726,7 @@ export class PageTextureRenderer {
 
   public dispose(): void {
     this.colorTexture.dispose();
+    this.paperTexture.dispose();
     this.protectTexture.dispose();
     for (const tex of this.underSheetCache.values()) {
       tex.dispose();

@@ -18,7 +18,9 @@
     "@fontsource/crimson-pro": "^5.2.5",
     "@fontsource/ibm-plex-mono": "^5.2.5",
     "@fontsource/kalam": "^5.2.5",
+    "@fontsource/la-belle-aurore": "^5.3.1",
     "@fontsource/marck-script": "^5.2.5",
+    "@fontsource/reenie-beanie": "^5.3.1",
     "three": "^0.174.0"
   },
   "devDependencies": {

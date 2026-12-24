@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="196" viewBox="0 0 196 196">
+  <!-- Two independent grain sizes, laid threads and cotton inclusions.
+       The finished tile is shared by the paper, bookcloth and brass. -->
+  <filter id="tooth" x="0" y="0" width="1" height="1">
+    <feTurbulence type="fractalNoise" baseFrequency=".73" numOctaves="3" seed="63" stitchTiles="stitch"/>
+    <feColorMatrix values="0 0 0 0 .19  0 0 0 0 .12  0 0 0 0 .062  0 .55 0 0 -.25"/>
+  </filter>
+  <filter id="pulp" x="0" y="0" width="1" height="1">
+    <feTurbulence type="fractalNoise" baseFrequency=".045 .08" numOctaves="4" seed="37" stitchTiles="stitch"/>
+    <feColorMatrix values="0 0 0 0 .41  0 0 0 0 .28  0 0 0 0 .12  .36 0 0 0 -.15"/>
+  </filter>
+  <rect width="196" height="196" filter="url(#pulp)"/>
+  <rect width="196" height="196" filter="url(#tooth)"/>
+  <path d="M19 14q1-2 7-2m86 20 4 2m-57 30q0 6 3 6m86 17-11 3m-56-79-6 4m-39 93 5 1m-7 3 4 2m41-38q7-3 12-2m84 80-10 3m-16-112 6 1M60 141q10 0 15-6m50-9 9-2m-31 47q4-8 0-10m70 25 4-6M25 53l-6-6m29 129-6-4" stroke="#845c34" opacity=".32" stroke-width=".65" fill="none"/>
+  <path d="m40 41 8 2m65-19q5 2 7-1m44 29 3-2M20 94l10-2m29 41 10 4m8 46 6-1m39-54 7-1m-1-45 9 5m-46 20q8 2 11-3m-3 51 4-2m63 6 5 2m6-50 8 4M13 152l8 3" stroke="#fffbdf" opacity=".3" stroke-width=".75" fill="none"/>
+</svg>

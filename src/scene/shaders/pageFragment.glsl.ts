@@ -7,10 +7,13 @@ export const PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
 ${FOLD_GLSL}
 ${MARKER_GLSL}
+uniform sampler2D uPageTex;
 ${DEW_GLSL}
 
-uniform sampler2D uPageTex;
 uniform sampler2D uProtectTex;
+uniform sampler2D uBlankTex;
+uniform sampler2D uTitleArt;
+uniform vec2 uPlate;
 uniform float uBurn;
 uniform float uEdgeBurn;
 uniform float uBurnSeed;
@@ -58,50 +61,8 @@ vec2 safeNormalize2(vec2 v, vec2 fallback) {
 void main() {
   vec2 uv = clamp(vUv, 0.0, 1.0);
   float edge = paperEdge(uv, uBurnSeed, uIsCover);
-  if (edge < 0.0) discard;
-
-  // Dedicated clean path for Dear-Anyone.jpg cover sheet (already photographed/lit!)
-  if (uIsCover > 0.5) {
-    vec4 coverSample = texture2D(uPageTex, vec2(0.043 + 0.957 * uv.x, uv.y));
-    vec3 coverCol = coverSample.rgb;
-    // Raking light along a thumb-worn cover, with the cloth at the hinge.
-    coverCol *= 0.72 + 0.28 * smoothstep(0.004, 0.049, uv.x);
-    float foil = 1.0 - smoothstep(0.0002, 0.0027, edge);
-    coverCol += vec3(0.31, 0.18, 0.064) * foil * smoothstep(0.0, 1.25, uv.x + uv.y - 0.25);
-
-    // Gentle turn shading when cover curls open
-    vec3 N = safeNormalize(vNormal, vec3(0.0, 0.0, 1.0));
-    vec3 L = safeNormalize(vec3(0.62, 0.54, 0.57), vec3(0.0, 0.0, 1.0));
-    float curlShade = mix(1.0, 0.62 + 0.52 * max(dot(N, L), 0.0), smoothstep(0.0, 0.45, vTurnAmt));
-    // Soft golden rim along the curling lift edge
-    float rim = pow(clamp(1.0 - max(dot(N, vec3(0.0, 0.0, 1.0)), 0.0), 0.0, 1.0), 2.5);
-    coverCol = coverCol * curlShade + vec3(0.85, 0.58, 0.24) * rim * 0.22 * vTurnAmt;
-
-    // Petrol bookcloth and a narrow inset brass rule on the endpaper.
-    if (!gl_FrontFacing) {
-      float linen = (vnoise(uv * vec2(590.,141.)) + vnoise(uv * vec2(164.,631.)) - 1.);
-      float gloss = pow(max(dot(-N, L), 0.), 2.);
-      float gilt = 1. - smoothstep(.0005,.0024,abs(edge - .036));
-      coverCol = vec3(.016,.079,.069) * (.65 + .98 * gloss + .38 * linen);
-      coverCol += vec3(.51,.29,.074) * gilt * (.48 + gloss * .4 + linen * .31);
-    } else if (vTurnAmt > .03) {
-      coverCol *= 1. - .54 * flapShadow(vTurnAmt,uv);
-    }
-
-    // Gentle exposure balance when rendered through HDR ACES Filmic composite
-    // so Dear-Anyone.jpg retains its exact photographic contrast without blowing into bloom
-    if (uHdrPipeline > 0.5) {
-      coverCol = min(coverCol * 1.08, vec3(1.03));
-    }
-
-    // Subtle edge feathering during open transition if needed
-    float alpha = clamp(1.0 - uCoverEdgeFade, 0.0, 1.0);
-    gl_FragColor = vec4(coverCol, alpha);
-    if (uHdrPipeline < 0.5) {
-      #include <colorspace_fragment>
-    }
-    return;
-  }
+  float note = noteEdge(uv) + (vnoise(uv * 276. + uBurnSeed) - .5) * .0021;
+  if (edge < 0.0 || (uReply > 1.5 && note < 0.)) discard;
 
   float protectVal = texture2D(uProtectTex, uv).r;
   float d = -1.0;
@@ -111,7 +72,43 @@ void main() {
   }
 
   // Base handmade paper albedo (already contains multiplied ink, highlighter & rules)
-  vec3 albedo = texture2D(uPageTex, uv).rgb;
+  vec2 inkUV = scriptUV(uv);
+  vec3 albedo = texture2D(uPageTex, inkUV).rgb;
+  if (uPlate.y > 0.) {
+    // Lift just the dark pen strokes from the original cover under the
+    // yellow wash. The highlight and the water are live on the new stock.
+    float sx = (uv.x - uPlate.x) / uPlate.y;
+    float dy = (1. - uv.y - uGrid.x + uScript.x * (uv.x - .5)) * uGrid.w / uPlate.y;
+    float x = .122 + .873 * sx;
+    float y = .573 - .235 * x + dy * .873;
+    float base = .573 - .235 * x;
+    float flourish = max(1.-smoothstep(.30,.326,x),smoothstep(.457,.493,x)*(1.-smoothstep(.635,.663,x)));
+    float tail = (1. - smoothstep(.0,.132,abs(x-.69))) * .097;
+    float cut = smoothstep(-.005,.007,min(sx,1.-sx));
+    cut *= smoothstep(-.087-.119*flourish,-.067-.119*flourish, y-base);
+    cut *= 1.-smoothstep(.013+tail,.031+tail,y-base);
+    vec2 sampleAt = vec2(x,1.-y);
+    float dark = texture2D(uTitleArt, sampleAt).r;
+    float ref = texture2D(uTitleArt, sampleAt, 3.7).r;
+    float nib = 1. - smoothstep(.051,.82,dark / max(.092,ref));
+    albedo = mix(texture2D(uBlankTex,uv).rgb,vec3(.006,.008,.012),cut * nib);
+  }
+  // The paper, ruling and indentations stay seated as the ink arrives.
+  if (uGrid.z > .5) {
+    int i = int(inkRow(inkUV));
+    float nib = uInk[i];
+    if (nib < 1.1) {
+      float em = uStrokes[i].z;
+      float dy = 1. - uv.y - (uGrid.x + float(i) * uGrid.y);
+      float spread = vnoise(uv * vec2(493., 231.)) - .5;
+      float x = nib - uv.x - dy * .28 + spread * em * .31;
+      float edgeWidth = .25 * em;
+      float stain = smoothstep(-edgeWidth,edgeWidth,x);
+      vec3 blank = texture2D(uBlankTex,inkUV).rgb;
+      albedo = mix(blank,albedo,stain);
+      albedo.b += .023 * (1. - smoothstep(0.,em,abs(x))) * (1. - smoothstep(.06,.23,albedo.g));
+    }
+  }
 
   // Diffuse transmission through the fibres carries a faint, softened trace of ink.
   if (!gl_FrontFacing) {
@@ -200,7 +197,8 @@ void main() {
 
   // The curled lip leads the shadow, which falls away softly from the paper.
   if (uIncomingTurnShadow > 0.001 && uIncomingTurnShadow < 0.999) {
-    col *= 1. - vec3(1.,.94,.84) * foldShadow(uIncomingTurnShadow,uv);
+    float contact = uReply > .5 ? smoothstep(-.045,.0,note) : 1.;
+    col *= 1. - vec3(1.,.94,.84) * foldShadow(uIncomingTurnShadow,uv) * contact;
   }
 
   if (gl_FrontFacing) col = onPaper(col, uv, tooth, V, uHeightScale);
@@ -235,6 +233,15 @@ void main() {
       vec3 glints = vec3(.49,.73,.175)*rim + vec3(.68,.49,.194)*fringe*.53;
       col += (pool + glints) * k * light * (1.0 + fibres * .68);
     }
+  }
+
+  if (uReply > .5) {
+    // His reply is on shorter letter paper. Its deckle casts a soft lip
+    // shadow on the undisturbed page carrying the two keepsakes.
+    float contact = exp(-max(0.,-note) * 160.);
+    float lowShadow = exp(-max(0.,-note) * 47.);
+    col *= (note < 0. ? (1. - .31 * contact - .18 * lowShadow) : 1.);
+    col += (1. - smoothstep(.0002,.0021,abs(note))) * vec3(.25,.17,.073) * (.49 + tooth);
   }
 
   // Carbon fractures and burns in islands, leaving ash between ember clusters.

@@ -4,6 +4,8 @@
 
 Two recordings unfold as a handwritten journal on a walnut desk. Open the cover to listen in order, or select either title. Use **Read lyrics** to browse both transcripts and select a line to seek. The settings panel controls continuous playback, motion, volume where supported, and timing adjustments stored on this device.
 
+The opening shot starts on the drop of ink. Tap, press Space, Enter, Escape or Tab to skip to the song index. Tap the cover itself to start the selected song. In **Read lyrics**, switch between handwriting and print. On supported touch devices, **Tilt to look around** in Playback requests motion access for this visit. Reduced motion skips the opening shot and disables tilt.
+
 In the second song, tap the card to read it once it has appeared. Tap the turtle to look at it up close. The magnifier switches views, and moving the pointer or dragging changes the viewing angle. Playback continues unless you pause it. Use **Escape** or the close button to return to the journal.
 
 ## Development
@@ -44,12 +46,13 @@ The player checks exercise the keyboard, transcript, settings, keepsake, screen 
 
 - `src/audio/AudioClock.ts` reads the media clock. Song files, artwork and lyric data are local in `public/media/`.
 - `src/lyrics/` reconciles the timed JSON with the original text. The stanza plan stays independent of the reading layout. Small screens can split a long stanza between phrases without changing the recording or word timing.
-- `src/scene/Framing.ts` and `src/canvas/fitPage.ts` share the physical writing area, accounting for aspect ratio, safe areas, and the player. A measured handwriting layout leaves space for keepsakes. Different hands distinguish the two voices.
+- `src/scene/Framing.ts` and `src/canvas/fitPage.ts` share the physical writing area, accounting for aspect ratio, safe areas, and the player. A measured handwriting layout leaves space for keepsakes. `src/canvas/handwriting.ts` chooses a hand for each voice. Pressure, slant, spacing, connections and letterforms follow the phrase and the duration of the words. The transcript shares those choices.
 - `src/director/CueDirector.ts` derives each sheet's burn, turn, lighting and prop movement from the playhead. A full curl fits the gap before each phrase. For closely spaced vocals only the corner moves as the new sheet settles. Lighting shifts from cool window light to amber through the second song's change of voice. The paper and ink are cached. Shader uniforms advance the chisel marker and let its pigment dry without repainting the whole page.
-- `src/scene/` builds the journal, binding, pens, turtle and card as Three.js geometry. A half-float render target allows selective bloom when supported. The renderer uses a direct path at the lowest tier. The operating system's motion preference is honored on launch. A paused scene settles and stops drawing until the next interaction. The initial poster, WebGL cover and no-WebGL edition all use the bundled EP art.
+- `src/director/InkDirector.ts` times the writing of each row, including the instrumental opening and the two spoken replies. `CameraBeats.ts` derives the shot from the same playhead so a seek lands at the right framing.
+- `src/scene/` builds the journal, binding, pens, turtle and card as Three.js geometry. A half-float render target allows selective bloom when supported. The renderer uses a direct path at the lowest tier. The operating system's motion preference is honored on launch. A paused scene settles and stops drawing until the next interaction. The first frame in `public/media/first-light.webp` is a square capture from the opening camera using the bundled artwork. The same center crop applies at all aspect ratios. The final display transform is sRGB on both standard and wide-gamut screens.
 - `src/scene/shaders/fold.glsl.ts` shares the bend and cast shadow calculations between the paper and desk. `dew.glsl.ts` renders the water bead and wet paper. `KeepsakeStudy.ts` shares the actual card and turtle geometry with the main scene.
 - `src/ui/` provides the player, transcript and non-WebGL experience. The [static HTML edition](./public/static.html) includes both audio players and the complete text without requiring JavaScript.
 
 ## Assets
 
-The walnut surface uses a locally encoded copy of [Walnut Veneer 02 by Jenelle van Heerden, Poly Haven](https://polyhaven.com/a/walnut_veneer_02) (CC0). The typefaces are bundled via Fontsource. The private reference photos and source kit stay outside version control and are excluded from deployment. Browser captures and development output are local only.
+The walnut surface uses a locally encoded copy of [Walnut Veneer 02 by Jenelle van Heerden, Poly Haven](https://polyhaven.com/a/walnut_veneer_02) (CC0). The typefaces are bundled locally via Fontsource, including La Belle Aurore and Reenie Beanie for the two hands. The private reference photos and source kit stay outside version control and are excluded from deployment. Browser captures and development output are local only.
