@@ -570,17 +570,18 @@ export class GlassTurtle {
       ctx.scale(w, h);
       const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
       gradient.addColorStop(0, 'rgba(10,7,4,.93)');
-      gradient.addColorStop(0.5, 'rgba(10,7,4,.77)');
+      gradient.addColorStop(0.61, 'rgba(10,7,4,.89)');
+      gradient.addColorStop(0.79, 'rgba(10,7,4,.57)');
       gradient.addColorStop(1, 'rgba(10,7,4,0)');
       ctx.fillStyle = gradient;
       ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
     };
-    patch(0.18, 0, 0.198, 0.195, 0);
+    patch(0.178, 0, 0.211, 0.203, 0);
     patch(-0.092, 0, 0.235, 0.202, 0);
     for (const k of [-1, 1]) {
-      patch(0.038, k * 0.18, 0.099, 0.067, k * 1.18);
-      patch(-0.193, k * 0.141, 0.085, 0.069, k * 2.38);
+      patch(0.033, k * 0.181, 0.094, 0.068, k * 1.18);
+      patch(-0.201, k * 0.147, 0.085, 0.069, k * 2.38);
     }
     patch(-0.255, 0, 0.085, 0.071, 0);
     const footMap = new THREE.CanvasTexture(stamp);

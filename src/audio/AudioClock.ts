@@ -32,6 +32,7 @@ export class AudioClock {
   private volumeWritable: boolean | null = null;
   private desiredVolume = 1;
   private lastKnownPlaying = false;
+  private attempt = 0;
 
   constructor(callbacks: AudioClockCallbacks = {}) {
     this.callbacks = callbacks;
@@ -115,6 +116,11 @@ export class AudioClock {
     if (this.disposed) return;
     const mediaError = this.audio.error;
     if (!mediaError) return;
+    // A network failure can leave paused=false with a rejected play promise.
+    // Retain the last usable position for a one-tap retry of this same file.
+    this.attempt++;
+    this.pendingSeekSec = this.getTime();
+    this.audio.pause();
     const messages: Record<number, string> = {
       1: 'Audio loading was aborted.',
       2: 'Network error while loading audio.',
@@ -142,8 +148,8 @@ export class AudioClock {
   private readonly handleAudioContextStateChange = (): void => {
     if (this.disposed || !this.audioContext) return;
     const state = this.audioContext.state as string;
-    if (state === 'interrupted') {
-      this.smoothedEnergy = 0;
+    if (state === 'interrupted' && !this.isPaused()) {
+      this.pause();
       this.callbacks.onAudioInterrupt?.();
     }
   };
@@ -175,7 +181,11 @@ export class AudioClock {
           this.timeBins = new Uint8Array(new ArrayBuffer(this.analyserNode.fftSize));
         }
       } catch {
-        // Fallback: keep plain HTMLAudioElement playback uninterrupted.
+        // Once the element is routed through Web Audio the analyser is optional.
+        if (this.sourceNode && this.audioContext) {
+          this.sourceNode.disconnect();
+          this.sourceNode.connect(this.audioContext.destination);
+        }
         this.analyserNode = null;
         this.freqBins = null;
         this.timeBins = null;
@@ -189,13 +199,18 @@ export class AudioClock {
     }
   }
 
+  private hasFailed(): boolean {
+    return !!this.audio.error || this.audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE;
+  }
+
   public async loadTrack(meta: TrackMeta, autoPlay = false): Promise<void> {
     if (this.disposed) return;
 
     const isSameTrack = this.currentTrack?.id === meta.id && this.audio.getAttribute('src') === meta.audioUrl;
     this.currentTrack = meta;
 
-    if (!isSameTrack) {
+    if (!isSameTrack || this.hasFailed()) {
+      this.attempt++;
       this.smoothedEnergy = 0;
       this.pendingSeekSec = null;
       this.lastKnownPlaying = false;
@@ -213,12 +228,19 @@ export class AudioClock {
   public async play(): Promise<boolean> {
     if (this.disposed) return false;
     this.unlockAudio();
+    const attempt = ++this.attempt;
+    if (this.currentTrack && this.hasFailed()) {
+      this.pendingSeekSec = this.getTime();
+      this.audio.load();
+    }
 
     try {
       await this.audio.play();
+      if (attempt !== this.attempt || this.disposed) return false;
       this.lastKnownPlaying = true;
       return true;
     } catch (err) {
+      if (attempt !== this.attempt || this.disposed) return false;
       this.lastKnownPlaying = false;
       this.smoothedEnergy = 0;
       const error = err as DOMException | Error | undefined;
@@ -236,6 +258,7 @@ export class AudioClock {
 
   public pause(): void {
     if (this.disposed) return;
+    this.attempt++;
     this.audio.pause();
     this.smoothedEnergy = 0;
   }
@@ -252,7 +275,7 @@ export class AudioClock {
     if (this.disposed) return;
     const clamped = this.clampTime(timeSec);
 
-    if (this.audio.readyState < 1) {
+    if (this.audio.readyState < 1 || this.hasFailed()) {
       this.pendingSeekSec = clamped;
       this.callbacks.onTimeUpdate?.(clamped, this.getDuration());
       return;
@@ -260,6 +283,7 @@ export class AudioClock {
 
     try {
       this.audio.currentTime = clamped;
+      this.pendingSeekSec = null;
     } catch {
       this.pendingSeekSec = clamped;
     }
@@ -312,7 +336,7 @@ export class AudioClock {
   }
 
   public getTime(): number {
-    if (this.pendingSeekSec !== null && this.audio.readyState < 1) {
+    if (this.pendingSeekSec !== null) {
       return this.pendingSeekSec;
     }
     const t = this.audio.currentTime;
@@ -326,7 +350,7 @@ export class AudioClock {
   }
 
   public isPaused(): boolean {
-    return this.audio.paused;
+    return this.audio.paused || this.hasFailed();
   }
 
   public isEnded(): boolean {

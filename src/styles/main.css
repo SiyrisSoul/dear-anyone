@@ -165,33 +165,14 @@ button {
 /* Cinematic Archival Loading Curtain                                         */
 /* -------------------------------------------------------------------------- */
 .boot-curtain {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding:
-    max(24px, var(--safe-top))
-    max(24px, var(--safe-right))
-    max(24px, var(--safe-bottom))
-    max(24px, var(--safe-left));
-  background:
-    radial-gradient(ellipse 64% 52% at 50% 42%, var(--amber-dusk) 0%, rgba(16, 40, 46, 0.18) 38%, rgba(5, 16, 20, 0) 72%),
-    radial-gradient(ellipse 100% 90% at 50% 50%, #091b22 0%, var(--bg-void) 76%);
   pointer-events: auto;
   opacity: 1;
-  transform: scale(1);
   visibility: visible;
-  transition:
-    opacity 0.85s var(--ease-archival),
-    transform 0.95s var(--ease-archival),
-    visibility 0.85s;
-  z-index: 60;
+  transition: opacity .48s var(--ease-archival), visibility .48s;
 }
 
 .boot-curtain.is-done {
   opacity: 0;
-  transform: scale(1.028);
   visibility: hidden;
   pointer-events: none;
 }
@@ -202,39 +183,8 @@ button {
   transition: none !important;
 }
 
-.boot-vignette {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0) 42%, rgba(2, 8, 10, 0.74) 100%);
-}
-
-.boot-center {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
-  width: min(82vw, 340px);
-  text-align: center;
-}
-
-.boot-title {
-  font-family: var(--font-script);
-  font-weight: 400;
-  font-size: clamp(2.45rem, 6vw, 3.6rem);
-  line-height: 1.08;
-  letter-spacing: 0.025em;
-  color: var(--ink-parchment);
-  text-shadow:
-    0 0 28px rgba(228, 192, 82, 0.22),
-    0 2px 14px rgba(0, 0, 0, 0.65);
-}
-
 .boot-track {
   position: relative;
-  width: 100%;
   height: 1px;
   background: rgba(228, 192, 82, 0.16);
   overflow: visible;
@@ -572,8 +522,7 @@ input.calib-slider { --progress: 0%; }
 .calib-step:hover, .calib-reset:hover { background: #fff1; }
 .calib-row.is-disabled { opacity: .54; pointer-events: none; }
 
-/* A slim strip for the end of the recording. */
-.ui-loading, .ended-prompt, .ui-notice {
+.ui-loading, .ui-notice {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -592,10 +541,38 @@ input.calib-slider { --progress: 0%; }
   top: calc(var(--safe-top) + 16px);
   font-size: 1.08rem;
 }
-.ended-prompt { bottom: calc(var(--dock-inset) + 10px); pointer-events: auto; }
-.ended-prompt-inner { display: flex; align-items: center; gap: 6px; padding: 4px; }
-.ended-btn { min-height: 44px; padding-inline: 14px; border-radius: 6px; font-size: 1rem; }
+/* At the final note the transport gives way to a quiet encore. The scrubber,
+   transcript and settings remain available. Keep the photograph unobstructed. */
+.controls-bar.is-finished :is(.ctrl-btn--cover, .controls-transport) { display: none; }
+.ended-prompt { grid-area: transport; }
+.ended-prompt-inner { display: flex; align-items: center; justify-content: center; gap: 3px; margin-inline: 7px; }
+.ended-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: min(1rem, 20px);
+  white-space: nowrap;
+}
+.ended-btn svg { width: 20px; height: 20px; flex: none; }
 .ended-btn:not(.ended-btn--primary):hover { background: #fff1; }
+@container player (max-width: 48rem) {
+  .ended-btn:not(.ended-btn--primary) span { display: none; }
+  .ended-btn:not(.ended-btn--primary) { padding: 0; border-radius: 50%; }
+  .ended-prompt-inner { margin: 0; }
+}
+@container player (max-width: 20rem) {
+  .ended-btn--primary span { display: none; }
+  .ended-btn--primary { padding: 0; border-radius: 50%; }
+}
+@media (max-width: 479px), (max-width: 759px) and (min-height: 501px) {
+  .ended-prompt { grid-column: 1 / 5; }
+  .ended-prompt-inner { justify-content: space-evenly; }
+}
 
 /* A warm paper insert for the synchronized transcript. */
 .transcript-drawer {
@@ -889,7 +866,6 @@ input.calib-slider { --progress: 0%; }
   .transcript-line { font-size: 1.05rem; padding-left: 48px; }
   .transcript-tab { font-size: .97rem; }
   .transcript-eyebrow { font-size: .64rem; letter-spacing: .055em; }
-  .ended-btn { padding-inline: 8px; font-size: .95rem; }
   .ended-prompt-inner { gap: 2px; }
 }
 @media (min-width: 480px) and (max-height: 500px) {
@@ -958,7 +934,6 @@ input.calib-slider { --progress: 0%; }
 }
 @container journal-ui (max-width: 46rem) {
   .cover-imprint { font-size: min(.82rem, 4vw); }
-  .ended-prompt-inner { flex-wrap: wrap; justify-content: center; }
 }
 @media (max-height: 500px) and (min-width: 480px) {
   @container player (max-width: 410px) {

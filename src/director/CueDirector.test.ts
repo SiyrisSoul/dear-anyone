@@ -26,6 +26,22 @@ function makeDummyPage(
 }
 
 describe('CueDirector', () => {
+  it('cools the quiet passage, then warms the answer and settles at the final question', () => {
+    const t2 = makeDummyPage('track2', 4, 65, 100);
+    const quiet = computeCueState('track2', 78, t2, 0, false);
+    const reply = computeCueState('track2', 150, t2, 0, false);
+    expect(quiet.ambientCoolness - reply.ambientCoolness).toBeGreaterThan(.6);
+    expect(reply.lightShaftWarmth - quiet.lightShaftWarmth).toBeGreaterThan(.5);
+    expect(computeCueState('track2', 78, t2, 0, true).windowOffset).toBe(0);
+    const t1 = makeDummyPage('track1', 13, 244, 260);
+    const wet = (t: number, reduced = false) => computeCueState('track1',t,t1,0,reduced).teardropAlpha;
+    expect(wet(251.39)).toBe(0);
+    expect(wet(251.89)).toBeGreaterThan(.5);
+    expect(wet(254.4)).toBe(1);
+    expect(wet(251.89,true)).toBe(0);
+    expect(wet(252.24,true)).toBe(1);
+  });
+
   it('is strictly deterministic when scrubbing forward and backward', () => {
     const p1 = makeDummyPage('track1', 9, 158, 182);
     const a = computeCueState('track1', 20, p1, 0.4, false);

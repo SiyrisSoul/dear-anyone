@@ -109,6 +109,13 @@ export class Keepsake {
     this.redraw();
   }
 
+  dismissIfOpen() {
+    if (this.view) {
+      this.view = undefined;
+      this.dialog.close();
+    }
+  }
+
   resize() {
     if (this.view) this.view.rect = this.viewport.getBoundingClientRect();
   }
@@ -117,10 +124,7 @@ export class Keepsake {
     if (this.available !== available) {
       this.available = available;
       this.card.hidden = this.turtle.hidden = !available;
-      if (!available && this.view) {
-        this.view = undefined;
-        this.dialog.close();
-      }
+      if (!available) this.dismissIfOpen();
     }
     if (this.view && paused !== this.paused) {
       this.paused = paused;

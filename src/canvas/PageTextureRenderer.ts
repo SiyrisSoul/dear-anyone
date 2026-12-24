@@ -64,6 +64,8 @@ export interface PageLayout {
   viewportWidth: number;
   fontSize: number;
   headingFontSize: number;
+  /** Physical slope of the title in the cover reprise. */
+  writingSlope: number;
   headingText?: string;
   headingX: number;
   headingBaselineY: number;
@@ -261,142 +263,6 @@ function drawEmbossedApologyMarks(
   ctx.restore();
 }
 
-/**
- * Draws a subtle capillary ink-bled teardrop stain near lower-right/center,
- * echoing the iconic liquid drops & lightning-veined ink bleed in Dear-Anyone.jpg
- * and I-Wrote-You-Here-Instead.jpg.
- */
-function drawTeardropStain(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  alpha: number,
-  seed: number,
-  anchor?: { x: number; y: number }
-): void {
-  if (alpha <= 0.01) return;
-  const scale = width / 1024;
-  const rng = mulberry32((Math.floor(seed * 419) ^ 0x9b3e11) >>> 0);
-
-  const dropX = anchor ? anchor.x : width * 0.68;
-  const dropY = anchor ? anchor.y : height * 0.61;
-  const dropR = 14 * scale;
-
-  ctx.save();
-
-  // 1. Feathered blue-black capillary lightning veins bleeding into cotton fibers
-  const branchCount = 4;
-  for (let b = 0; b < branchCount; b++) {
-    let bx = dropX - (rng() * 4) * scale;
-    let by = dropY + dropR * 0.72;
-    let angle = Math.PI * 0.66 + (b - 1.5) * 0.24 + (rng() - 0.5) * 0.14;
-    const steps = 11 + Math.floor(rng() * 7);
-    const stepLen = (11 + rng() * 9) * scale;
-
-    for (let s = 0; s < steps; s++) {
-      const fade = 1 - s / steps;
-      const nx = bx + Math.cos(angle) * stepLen;
-      const ny = by + Math.sin(angle) * stepLen;
-
-      // Soft outer water bloom
-      ctx.strokeStyle = `rgba(42, 74, 92, ${(alpha * fade * 0.12).toFixed(3)})`;
-      ctx.lineWidth = (2.8 + fade * 4.5) * scale;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(bx, by);
-      ctx.lineTo(nx, ny);
-      ctx.stroke();
-
-      // Inner crisp capillary filament
-      ctx.strokeStyle = `rgba(26, 48, 64, ${(alpha * fade * 0.34).toFixed(3)})`;
-      ctx.lineWidth = (0.55 + fade * 1.15) * scale;
-      ctx.beginPath();
-      ctx.moveTo(bx, by);
-      ctx.lineTo(nx, ny);
-      ctx.stroke();
-
-      // Delicate side fork
-      if (s > 1 && rng() > 0.56) {
-        const fAngle = angle + (rng() > 0.5 ? 1 : -1) * (0.45 + rng() * 0.45);
-        const fLen = stepLen * (1.2 + rng() * 1.4);
-        ctx.strokeStyle = `rgba(34, 62, 80, ${(alpha * fade * 0.2).toFixed(3)})`;
-        ctx.lineWidth = (0.45 + fade * 0.6) * scale;
-        ctx.beginPath();
-        ctx.moveTo(bx, by);
-        ctx.lineTo(bx + Math.cos(fAngle) * fLen, by + Math.sin(fAngle) * fLen);
-        ctx.stroke();
-      }
-
-      bx = nx;
-      by = ny;
-      angle += (rng() - 0.5) * 0.46;
-    }
-  }
-
-  // 2. Damp darkened water halo soaked around the drop
-  const haloGrad = ctx.createRadialGradient(dropX, dropY + 2 * scale, dropR * 0.2, dropX, dropY + 2 * scale, dropR * 2.5);
-  haloGrad.addColorStop(0, `rgba(98, 78, 48, ${(alpha * 0.28).toFixed(3)})`);
-  haloGrad.addColorStop(0.55, `rgba(116, 94, 58, ${(alpha * 0.14).toFixed(3)})`);
-  haloGrad.addColorStop(1, 'rgba(116, 94, 58, 0)');
-  ctx.fillStyle = haloGrad;
-  ctx.beginPath();
-  ctx.arc(dropX, dropY + 2 * scale, dropR * 2.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 3. Soft shadow cast by the glossy rounded teardrop (lit from upper-right)
-  ctx.fillStyle = `rgba(48, 36, 20, ${(alpha * 0.26).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.ellipse(dropX - 2.6 * scale, dropY + 4.4 * scale, dropR * 0.68, dropR * 0.92, -0.18, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 4. Translucent teardrop shape
-  ctx.beginPath();
-  ctx.moveTo(dropX + 1.5 * scale, dropY - dropR * 1.45);
-  ctx.bezierCurveTo(
-    dropX + dropR * 0.95,
-    dropY - dropR * 0.2,
-    dropX + dropR * 1.05,
-    dropY + dropR * 1.08,
-    dropX,
-    dropY + dropR * 1.1
-  );
-  ctx.bezierCurveTo(
-    dropX - dropR * 0.95,
-    dropY + dropR * 1.08,
-    dropX - dropR * 0.85,
-    dropY - dropR * 0.1,
-    dropX + 1.5 * scale,
-    dropY - dropR * 1.45
-  );
-  ctx.closePath();
-
-  const bodyGrad = ctx.createRadialGradient(
-    dropX + dropR * 0.25,
-    dropY - dropR * 0.25,
-    dropR * 0.1,
-    dropX,
-    dropY + dropR * 0.2,
-    dropR * 1.25
-  );
-  bodyGrad.addColorStop(0, `rgba(255, 248, 232, ${(alpha * 0.34).toFixed(3)})`);
-  bodyGrad.addColorStop(0.55, `rgba(205, 190, 152, ${(alpha * 0.12).toFixed(3)})`);
-  bodyGrad.addColorStop(1, `rgba(42, 62, 74, ${(alpha * 0.36).toFixed(3)})`);
-  ctx.fillStyle = bodyGrad;
-  ctx.fill();
-
-  ctx.strokeStyle = `rgba(46, 56, 62, ${(alpha * 0.35).toFixed(3)})`;
-  ctx.lineWidth = Math.max(0.7, 1.0 * scale);
-  ctx.stroke();
-
-  // Upper-right specular catch-light glint
-  ctx.fillStyle = `rgba(255, 250, 236, ${(alpha * 0.68).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.ellipse(dropX + dropR * 0.28, dropY - dropR * 0.15, dropR * 0.16, dropR * 0.34, 0.35, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-}
-
 export class PageTextureRenderer {
   public fontsFailed = false;
   private forceFallback = false;
@@ -571,7 +437,6 @@ export class PageTextureRenderer {
     return [
       layout.pageKey, layout.widthPx, layout.heightPx, layout.viewportWidth, layout.fontsFailed,
       roundQ(cue.embossOpeningAmount, 0.035), roundQ(cue.embossApologyAmount, 0.025),
-      roundQ(cue.teardropAlpha, 0.015),
     ].join('|');
   }
 
@@ -694,19 +559,6 @@ export class PageTextureRenderer {
       );
     }
 
-    // Capillary ink-bled teardrop stain (inspired by Dear-Anyone.jpg & I-Wrote-You-Here-Instead.jpg)
-    if (cueState.teardropAlpha > 0.01) {
-      let anchor: { x: number; y: number } | undefined;
-      if (layout.visualLines.length > 0) {
-        const refLine = layout.visualLines[Math.min(layout.visualLines.length - 1, Math.floor(layout.visualLines.length * 0.55))];
-        anchor = {
-          x: clamp(refLine.x + refLine.width * 0.68, w * 0.35, w * 0.8),
-          y: clamp(refLine.baselineY + layout.fontSize * 0.38, h * 0.35, h * 0.78),
-        };
-      }
-      drawTeardropStain(ctx, w, h, cueState.teardropAlpha, page.burnSeed, anchor);
-    }
-
     // Optional script heading for first sheet of a track
     if (layout.headingText) {
       const hFont = getFontSpec('female', layout.fontsFailed, true);
@@ -719,8 +571,10 @@ export class PageTextureRenderer {
       ctx.restore();
     }
 
-    // Separate handwriting and ink pressure for each voice.
+    // The salutation follows the same slant as the cover lettering. Keep
+    // the rules horizontal. The moving pigment uses this exact transform.
     ctx.save();
+    if (layout.writingSlope) ctx.transform(1, -layout.writingSlope, 0, 1, 0, w * layout.writingSlope * .5);
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';

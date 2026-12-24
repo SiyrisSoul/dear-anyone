@@ -164,6 +164,8 @@ export interface CueState {
   smokeIntensity: number;
   /** Diagonal sunlight shaft angle in radians (matches photos' upper-right beam) */
   lightShaftAngle: number;
+  /** Offset of the window's light across the paper, in page widths. */
+  windowOffset: number;
   /** 0..1 warmth of the main amber shaft */
   lightShaftWarmth: number;
   /** 0..1 cool petrol ambient tone (higher at Track 2 opening) */

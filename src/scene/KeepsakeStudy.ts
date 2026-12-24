@@ -48,7 +48,7 @@ export class KeepsakeStudy {
     body.scale.setScalar(1);
     const contact = charm.getObjectByName('turtle-contact') as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
     this.footprint = contact.material = contact.material.clone();
-    this.footprint.opacity = .82;
+    this.footprint.opacity = .92;
     contact.visible = true;
     contact.position.set(0, 0, 0);
     contact.rotation.copy(body.rotation);
@@ -56,9 +56,9 @@ export class KeepsakeStudy {
     const shade = contact.clone();
     this.cast = shade.material = this.footprint.clone();
     this.cast.color.setHex(0x2c3e19);
-    this.cast.opacity = .67;
-    shade.scale.set(1.12, 1.02, 1);
-    shade.position.set(-.105, -.084, -.002);
+    this.cast.opacity = .59;
+    shade.scale.set(1.11, 1.06, 1);
+    shade.position.set(-.049, -.044, -.002);
     shade.renderOrder = -1;
     charm.add(shade);
     this.scene.add(charm);

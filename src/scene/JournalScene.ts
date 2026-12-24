@@ -136,6 +136,8 @@ function createPageMaterial(
       uIsCover: { value: pageGeoUniforms.isCover },
       uCoverEdgeFade: { value: 0.0 },
       uStackOffsetZ: { value: pageGeoUniforms.stackOffsetZ },
+      uWindowOffset: { value: 0 },
+      uDew: { value: 0 },
       uLightShaftAngle: { value: -0.58 },
       uLightShaftWarmth: { value: 0.85 },
       uAmbientCoolness: { value: 0.3 },
@@ -159,6 +161,9 @@ export class JournalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly key = new THREE.DirectionalLight('#ffd48c', 2.55);
+  private readonly honey = new THREE.Color('#ffd48c');
+  private readonly sky = new THREE.Color('#92caff');
   private readonly journalRoot: THREE.Group;
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly hdrComposer: HdrPostComposer | null = null;
@@ -316,9 +321,8 @@ export class JournalScene {
     const hemi = new THREE.HemisphereLight('#2c5864', '#0b0e10', 0.95);
     this.scene.add(hemi);
 
-    const sunKey = new THREE.DirectionalLight('#ffd48c', 2.55);
-    sunKey.position.set(3.8, 3.0, 3.6);
-    this.scene.add(sunKey);
+    this.key.position.set(3.8, 3.0, 3.6);
+    this.scene.add(this.key);
 
     const tealRim = new THREE.DirectionalLight('#208c99', 0.82);
     tealRim.position.set(-2.9, -1.6, 2.2);
@@ -879,7 +883,14 @@ export class JournalScene {
     const outU = this.turningOutMat.uniforms;
     const underU = this.underPageMat.uniforms;
 
-    const beamAngle = cueState.lightShaftAngle;
+    const beamAngle = THREE.MathUtils.lerp(.58, cueState.lightShaftAngle, live);
+    const offset = cueState.windowOffset * live;
+    const cool = THREE.MathUtils.lerp(.16, cueState.ambientCoolness, live);
+    const warmth = THREE.MathUtils.lerp(.81, cueState.lightShaftWarmth, live);
+    const blueHour = THREE.MathUtils.smoothstep(cool, .35, .99);
+    this.key.color.lerpColors(this.honey, this.sky, blueHour);
+    this.key.intensity = 2.55 - 1.15 * blueHour;
+    activeU.uWindowOffset.value = outU.uWindowOffset.value = offset;
     const sunRad = Math.abs(beamAngle) < 0.25 ? 0.62 : Math.abs(beamAngle);
     const lightDirX = -Math.cos(sunRad);
     const lightDirY = -Math.sin(sunRad);
@@ -911,6 +922,7 @@ export class JournalScene {
     activeU.uTime.value = effTime;
     activeU.uTurnProgress.value = 0.0;
     activeU.uSettle.value = cueState.cornerSettle;
+    activeU.uDew.value = this.marker.script.x ? cueState.coverAlignBlend : cueState.teardropAlpha;
     activeU.uIncomingTurnShadow.value = Math.max(turnOutProg, this.coverMat.uniforms.uTurnProgress.value % 1);
     activeU.uLightShaftAngle.value = beamAngle;
     activeU.uLightShaftWarmth.value = cueState.lightShaftWarmth;
@@ -953,10 +965,8 @@ export class JournalScene {
     // Desk environment matches journal's diagonal sunbeam & mood
     this.deskEnv.update(
       beamAngle,
-      cueState.lightShaftWarmth,
-      cueState.ambientCoolness,
-      effTime,
-      activeU.uIncomingTurnShadow.value,
+      warmth, cool, effTime,
+      activeU.uIncomingTurnShadow.value, offset,
     );
 
     // 5. Update 1:1 green Teeny Turtle & keep its contact shadow/caustics synced to pos offset

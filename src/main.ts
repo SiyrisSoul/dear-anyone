@@ -130,6 +130,7 @@ async function bootstrap(): Promise<void> {
     onPlayStateChange: (playing) => {
       controls?.setPlaying(playing);
       if (playing) {
+        controls?.hideNotice();
         endedPromptVisible = false;
         controls?.hideEndedPrompt();
         wake(1500);
@@ -222,6 +223,7 @@ async function bootstrap(): Promise<void> {
         transcriptDrawer.setDisplayedTrack(trackId);
         transcriptDrawer.setOpen(nextOpen);
         controls.setTranscriptOpen(nextOpen);
+        wake(350);
       },
       onToggleReducedMotion: () => {
         setReducedMotion(!reducedMotion);
@@ -327,6 +329,7 @@ async function bootstrap(): Promise<void> {
       onClose: () => {
         transcriptDrawer.setOpen(false);
         controls.setTranscriptOpen(false);
+        wake(350);
       },
     },
   });
@@ -458,10 +461,7 @@ async function bootstrap(): Promise<void> {
     renderFrame(true);
 
     if (!switching && autoPlay) {
-      const ok = await audio.play();
-      if (!ok) {
-        controls.showNotice('Tap play to begin audio.', 4000);
-      }
+      await audio.play();
     }
     startLoopIfNeeded();
   }
@@ -569,14 +569,10 @@ async function bootstrap(): Promise<void> {
   }
 
   function handleTrackEnded(): void {
+    keepsake.dismissIfOpen();
     if (trackId === 'track1' && playBoth) {
-      void switchTrack('track2', 0, false, true).then(async () => {
-        const started = await audio.play();
-        if (!started) {
-          endedPromptVisible = true;
-          controls.showEndedPrompt({ showContinueToTrack2: true });
-        }
-      });
+      // A blocked start remains on II at the first frame, ready to play.
+      void switchTrack('track2', 0, true, true);
       return;
     }
 
@@ -688,9 +684,12 @@ async function bootstrap(): Promise<void> {
     scene.setTurtleUv(heightScale > 1.18 ? 0.42 : 0.565, heightScale < 0.85 ? 0.147 : 0.168);
 
     // Dust and window light keep the same phase across pause, resume and scrub.
-    if (!reducedMotion) atmosphereTime += dt;
+    if (!reducedMotion) {
+      const idle = audio.isPaused() ? Math.max(0, nowMs - wakeUntilMs) : 0;
+      atmosphereTime += dt * Math.max(0, 1 - idle / 3200);
+    }
     const study = keepsake.update(
-      mode === 'playing' && !endedPromptVisible && !transcriptDrawer.isOpen() && cueState.turtleCardVisibility > .98,
+      mode === 'playing' && !transcriptDrawer.isOpen() && cueState.turtleCardVisibility > .98,
       audio.isPaused(),
     );
     scene.update(cueState, energy, dt, atmosphereTime, reducedMotion, !audio.isPaused(), forceImmediate, study);
@@ -720,7 +719,9 @@ async function bootstrap(): Promise<void> {
       renderFrame(false);
     }
 
-    const ambientAlive = !reducedMotion && scene.getQualityTier() !== 'low';
+    // Let the light settle after the listener leaves a paused page alone.
+    const ambientAlive = !reducedMotion && scene.getQualityTier() !== 'low'
+      && performance.now() < wakeUntilMs + 3200;
     const stillActive =
       ambientAlive ||
       !audio.isPaused() ||

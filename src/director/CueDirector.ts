@@ -169,7 +169,10 @@ function computeTrack1CueState(
   }
 
   // Diagonal warm amber shaft glides gently in the opening and settles completely still at 252.23s.
-  const introGlide = t < 14.03 ? Math.sin(t * 0.24) * 0.06 : 0;
+  const introGlide = (1 - smoothstep(5, 14.03, t)) * .135;
+  const windowOffset = reducedMotion ? 0 :
+    .278 * (1 - smoothstep(.85, 14.03, t)) - .053 * pulse(153, 159, 174, 190, t)
+    + .026 * Math.sin(t * .052) * (1 - smoothstep(234, 249, t));
   const lightShaftAngle =
     reducedMotion || isFinalSilence ? 0.58 : 0.58 + introGlide + Math.sin(t * 0.05) * 0.025;
   const lightShaftWarmth = clamp01(
@@ -183,7 +186,9 @@ function computeTrack1CueState(
   );
 
   // Capillary teardrop stain rises near the bottom of the almost-blank final sheet.
-  const teardropAlpha = smoothstep(245.2, 254.0, t) * 0.85;
+  // The drop beads as she reaches the last word, then wicks into the stock.
+  const teardropAlpha = reducedMotion ? (t >= 252.23 ? 1 : 0)
+    : .56 * smoothstep(251.56, 251.82, t) + .44 * smoothstep(251.82, 254.35, t);
 
   const dustIntensity = reducedMotion
     ? 0
@@ -234,6 +239,7 @@ function computeTrack1CueState(
     emberIntensity: clamp01(emberIntensity),
     smokeIntensity: clamp01(smokeIntensity),
     lightShaftAngle,
+    windowOffset,
     lightShaftWarmth,
     ambientCoolness,
     embossApologyAmount: clamp01(embossApologyAmount),
@@ -327,20 +333,20 @@ function computeTrack2CueState(
   }
 
   // Cool petrol opening (0–38.45s) softens into warmth after 135.99s.
+  // The window falls into blue shade in the first voice. A thin shaft
+  // returns along the handwritten title and opens as the reply arrives.
+  const quiet = pulse(57, 69, 88, 99, t);
+  const dawn = smoothstep(123, 142, t);
   const ambientCoolness = clamp01(
-    0.72 * (1 - smoothstep(38.0, 155.0, t)) +
-      (isQuietPassage ? 0.14 * pulse(66.26, 72.0, 86.0, 92.61, t) : 0)
+    .75 + .25 * quiet - .16 * smoothstep(90, 124, t) - .53 * dawn
   );
-
-  const lightShaftWarmth = isQuietPassage
-    ? 0.36
-    : clamp01(
-        0.38 +
-          smoothstep(132.4, 158.0, t) * 0.4 +
-          twinFlameWarmth * 0.2 +
-          (isSpokenOutro ? 0.08 : 0) +
-          (reducedMotion || isSpokenOutro ? 0 : energy * 0.04)
-      );
+  const windowOffset = reducedMotion ? 0 :
+    -.098 * (1 - smoothstep(0, 34, t)) + .079 * quiet -
+    .068 * pulse(133, 144, 151, 159, t) + .026 * pulse(201, 208, 220, 240, t);
+  const lightShaftWarmth = clamp01(
+    .31 - quiet * .23 + dawn * .48 + twinFlameWarmth * .2 +
+    .135 * smoothstep(238, 267, t) + (reducedMotion || isSpokenOutro ? 0 : energy * .037)
+  );
 
   // Strictly monotonic per-sheet burn physics across Track 2.
   let burnAmount = 0;
@@ -419,7 +425,8 @@ function computeTrack2CueState(
 
   const lightShaftAngle = reducedMotion
     ? 0.56
-    : lerp(0.56, 0.52, coverAlignBlend) + Math.sin(t * 0.04) * (isSpokenOutro ? 0 : 0.02);
+    : lerp(.56 + quiet * .219 - .045 * dawn, .39, coverAlignBlend)
+      + Math.sin(t * .04) * .023 * (1 - smoothstep(237, 244, t));
 
   let cameraTarget: CameraTarget;
   if (reducedMotion) {
@@ -474,6 +481,7 @@ function computeTrack2CueState(
     emberIntensity: clamp01(emberIntensity),
     smokeIntensity: clamp01(smokeIntensity),
     lightShaftAngle,
+    windowOffset,
     lightShaftWarmth,
     ambientCoolness,
     embossApologyAmount: 0,

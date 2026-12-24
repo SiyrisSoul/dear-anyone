@@ -68,6 +68,15 @@ describe('journal typesetting', () => {
         )).toBe(true);
         const marker = new Marker();
         marker.update(sheet, 0, false);
+        if (sheet.writingSlope) {
+          expect(page.layoutStyle).toBe('cover-align');
+          expect(marker.script.x * heightPx).toBeCloseTo(sheet.writingSlope * widthPx, 5);
+          for (const row of sheet.visualLines) {
+            const rise = (row.x + row.width - widthPx * .5) * sheet.writingSlope;
+            expect(row.baselineY - rise - row.fontSize).toBeGreaterThan(0);
+            expect(row.baselineY - (row.x - widthPx * .5) * sheet.writingSlope + row.fontSize * .4).toBeLessThan(heightPx);
+          }
+        }
         expect(marker.strokes.every(s => s.y <= 0)).toBe(true);
         marker.update(sheet, end + 1, false);
         expect(marker.strokes.slice(0, sheet.visualLines.length).every(s => s.y > s.x)).toBe(true);

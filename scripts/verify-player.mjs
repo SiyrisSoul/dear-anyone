@@ -195,6 +195,63 @@ async function touch(browser, url) {
   console.log('PASS touch, rotation, safe areas, reduced motion and 200% text');
 }
 
+async function endings(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 844, height: 390 }, reducedMotion: 'reduce' });
+  // Simulate an autoplay restriction on the handoff only. A subsequent
+  // explicit Play must succeed without showing an ending at the beginning.
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let block = true;
+    HTMLMediaElement.prototype.play = function() {
+      if (block && this.src.includes('Tell-Me-Something-Specific')) {
+        block = false;
+        return Promise.reject(new DOMException('Denied by test', 'NotAllowedError'));
+      }
+      return play.call(this);
+    };
+  });
+  await visit(page, url);
+  const click = name => action(page, name).click();
+  const finish = () => page.locator('#journal-seek-slider').press('End');
+  await click('open-journal');
+  await playing(page, 'track1');
+  await finish();
+  await page.locator('.ui-notice').waitFor();
+  const stopped = await state(page);
+  assert.ok(stopped.trackId === 'track2' && stopped.paused && !stopped.endedPromptVisible);
+  await click('toggle-play');
+  await playing(page, 'track2');
+  await page.locator('.ui-notice').waitFor({ state: 'hidden', timeout: 1300 });
+  await finish();
+  await action(page, 'ended-replay').waitFor();
+  await checkTargets(page, '.controls-bar');
+  const top = (await page.locator('.controls-bar').boundingBox()).y;
+  const turtle = await page.locator('.keepsake-turtle').boundingBox();
+  assert.ok(turtle && turtle.y + turtle.height < top, 'the ending leaves the turtle clear');
+  await click('ended-replay');
+  await playing(page, 'track2');
+  assert.ok((await state(page)).time < 3);
+  await click('return-cover');
+  await page.locator('[data-cover-track="track1"]').click();
+  await playing(page, 'track1');
+  await click('toggle-calibration');
+  await click('toggle-play-both');
+  await click('close-settings');
+  await finish();
+  await action(page, 'ended-continue').waitFor();
+  for (const [width, height] of [[844,390],[568,320],[390,844],[320,568],[768,1024],[1440,900]]) {
+    await page.setViewportSize({width,height});
+    await checkTargets(page, '.controls-bar');
+  }
+  await click('ended-continue');
+  await playing(page, 'track2');
+  await finish();
+  await click('ended-cover');
+  assert.equal((await state(page)).mode, 'cover');
+  await page.close();
+  console.log('PASS actual song endings, blocked autostart, recovery, replay and final framing');
+}
+
 async function fallback(browser, url) {
   const options = { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true };
   const page = await browser.newPage(options);
@@ -215,7 +272,7 @@ async function fallback(browser, url) {
   const staticPage = await browser.newPage({ ...options, javaScriptEnabled: false });
   monitor(staticPage);
   await staticPage.goto(url);
-  await staticPage.locator('a[href="/static.html"]').tap();
+  await staticPage.getByRole('link', { name: 'Open static edition' }).tap();
   await staticPage.waitForURL('**/static.html');
   assert.equal(await staticPage.locator('audio[controls]').count(), 2);
   await staticPage.close();
@@ -231,6 +288,7 @@ try {
   console.log(useWebKit ? 'WebKit' : 'Chromium', url);
   await keyboard(browser, url);
   await touch(browser, url);
+  await endings(browser, url);
   await fallback(browser, url);
   assert.deepEqual(errors, [], 'Browser errors: ' + errors.join('\n'));
 } finally {

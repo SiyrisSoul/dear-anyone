@@ -30,6 +30,7 @@ export interface ControlsOptions {
 const IDLE_DIM_DELAY_MS = 3500;
 
 const ICONS = {
+  replay: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10A8 8 0 1 1 5 16" stroke="currentColor" stroke-width="1.65" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   play: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l10.5-6.5L8 5.5Z" fill="currentColor"/></svg>`,
   pause: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="5.5" width="3" height="13" fill="currentColor"/><rect x="14" y="5.5" width="3" height="13" fill="currentColor"/></svg>`,
   prev: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 6v12" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/><path d="M17.5 6.5L9.5 12l8 5.5V6.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
@@ -143,28 +144,7 @@ export class Controls {
     this.rootEl.append(this.statusEl);
 
     // Cinematic Archival Loading Curtain
-    this.bootCurtainEl = document.createElement('div');
-    this.bootCurtainEl.className = 'boot-curtain';
-    this.bootCurtainEl.setAttribute('role', 'status');
-    this.bootCurtainEl.setAttribute('aria-live', 'polite');
-    this.bootCurtainEl.setAttribute('aria-label', 'Opening Dear Anyone');
-    this.bootCurtainEl.innerHTML = `
-      <div class="boot-vignette" aria-hidden="true"></div>
-      <div class="boot-center">
-        <div class="boot-title" aria-hidden="true">Dear Anyone</div>
-        <div
-          class="boot-track"
-          role="progressbar"
-          aria-label="Loading progress"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow="0"
-        >
-          <span class="boot-track-fill"></span>
-        </div>
-        <p class="boot-status">Opening the journal...</p>
-      </div>
-    `;
+    this.bootCurtainEl = this.container.querySelector<HTMLElement>('.boot-curtain')!;
     this.bootTrackEl = this.bootCurtainEl.querySelector('.boot-track') as HTMLElement;
     this.bootFillEl = this.bootCurtainEl.querySelector('.boot-track-fill') as HTMLElement;
     this.bootStatusEl = this.bootCurtainEl.querySelector('.boot-status') as HTMLElement;
@@ -229,9 +209,9 @@ export class Controls {
     this.endedPromptEl.hidden = true;
     this.endedPromptEl.innerHTML = `
       <div class="ended-prompt-inner">
-        <button type="button" aria-keyshortcuts="R" class="ended-btn ended-btn--primary" data-action="ended-replay">Replay</button>
-        <button type="button" class="ended-btn ended-btn--continue" data-action="ended-continue" hidden>Continue to II</button>
-        <button type="button" class="ended-btn" data-action="ended-cover">Return to cover</button>
+        <button type="button" aria-keyshortcuts="R" class="ended-btn ended-btn--primary" data-action="ended-replay" aria-label="Replay" title="Replay (R)">${ICONS.replay}<span>Replay</span></button>
+        <button type="button" class="ended-btn ended-btn--continue" data-action="ended-continue" hidden aria-label="Continue to track II" title="Continue to track II">${ICONS.next}<span>Continue to II</span></button>
+        <button type="button" class="ended-btn" data-action="ended-cover" aria-label="Return to cover" title="Return to cover">${ICONS.cover}<span>Cover</span></button>
       </div>
     `;
     this.endedContinueBtn = this.endedPromptEl.querySelector('[data-action="ended-continue"]') as HTMLButtonElement;
@@ -374,12 +354,12 @@ export class Controls {
       this.trackOptionButtons.set(id, btn);
     });
 
+    this.barEl.querySelector('.controls-transport')!.after(this.endedPromptEl);
     this.rootEl.append(
       this.bootCurtainEl,
       this.coverEl,
       this.loadingEl,
       this.noticeEl,
-      this.endedPromptEl,
       this.barEl
     );
     this.container.appendChild(this.rootEl);
@@ -392,7 +372,6 @@ export class Controls {
   private bindEvents(): void {
     this.coverEl.addEventListener('click', this.handleCoverClick);
     this.barEl.addEventListener('click', this.handleBarClick);
-    this.endedPromptEl.addEventListener('click', this.handleEndedClick);
 
     this.seekInput.addEventListener('pointerdown', this.handleSeekStart);
     this.seekInput.addEventListener('input', this.handleSeekInput);
@@ -497,13 +476,6 @@ export class Controls {
       case 'toggle-fullscreen':
         this.toggleFullscreen();
         break;
-    }
-  };
-
-  private readonly handleEndedClick = (event: MouseEvent): void => {
-    const target = (event.target as HTMLElement | null)?.closest('button');
-    if (!target) return;
-    switch (target.dataset.action) {
       case 'ended-replay':
         this.callbacks.onReplay();
         break;
@@ -896,6 +868,7 @@ export class Controls {
       this.bootCurtainEl.classList.add('is-immediate');
     }
 
+    if (this.bootCurtainEl.contains(document.activeElement)) this.openJournalBtn.focus({ preventScroll: true });
     this.bootCurtainEl.classList.add('is-done');
     this.bootCurtainEl.setAttribute('aria-hidden', 'true');
     if ('inert' in this.bootCurtainEl) {
@@ -1019,20 +992,24 @@ export class Controls {
   }
 
   public showEndedPrompt(options: { showContinueToTrack2: boolean }): void {
+    const focus = this.barEl.contains(document.activeElement)
+      && !!document.activeElement?.closest('.controls-transport, .ctrl-btn--cover');
     this.endedVisible = true;
+    this.barEl.classList.add('is-finished');
     this.announcePlayback();
     this.endedContinueBtn.hidden = !options.showContinueToTrack2;
     this.endedPromptEl.hidden = false;
-    this.endedPromptEl.classList.add('is-visible');
+    if (focus) this.endedPromptEl.querySelector('button')?.focus({ preventScroll: true });
     this.wakeControls();
   }
 
   public hideEndedPrompt(): void {
+    if (!this.endedVisible) return;
+    this.barEl.classList.remove('is-finished');
     if (this.endedPromptEl.contains(document.activeElement) && this.mode === 'playing') {
       this.playPauseBtn.focus({ preventScroll: true });
     }
     this.endedVisible = false;
-    this.endedPromptEl.classList.remove('is-visible');
     this.endedPromptEl.hidden = true;
     this.scheduleIdleDim();
   }
@@ -1106,7 +1083,6 @@ export class Controls {
 
     this.coverEl.removeEventListener('click', this.handleCoverClick);
     this.barEl.removeEventListener('click', this.handleBarClick);
-    this.endedPromptEl.removeEventListener('click', this.handleEndedClick);
 
     this.seekInput.removeEventListener('pointerdown', this.handleSeekStart);
     this.seekInput.removeEventListener('input', this.handleSeekInput);

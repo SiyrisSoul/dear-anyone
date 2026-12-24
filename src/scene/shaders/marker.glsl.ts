@@ -2,13 +2,14 @@ import { MAX_MARKS } from '../../canvas/Highlighter';
 
 export const MARKER_GLSL = /* glsl */ `
 uniform vec4 uGrid;
+uniform vec4 uScript;
 uniform vec4 uStrokes[${MAX_MARKS}];
 uniform vec4 uPigment[${MAX_MARKS}];
 uniform vec4 uAccents[${MAX_MARKS}];
 
 vec3 drawMarker(vec3 paper, vec2 uv, float grain) {
   if (uGrid.z < 0.5) return paper;
-  float y = 1.0 - uv.y;
+  float y = 1.0 - uv.y + (uv.x - .5) * uScript.x;
   float row = floor((y - uGrid.x) / uGrid.y + 0.71);
   if (row < 0.0 || row >= uGrid.z) return paper;
   int i = int(row);

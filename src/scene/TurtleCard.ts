@@ -314,74 +314,110 @@ function sleeveTexture(): THREE.CanvasTexture {
   c.height = 960;
   const ctx = c.getContext('2d')!;
   const { width: w, height: h } = c;
-  const sheen = ctx.createLinearGradient(0, 0, w, h * 0.4);
-  for (const [offset, alpha] of [
-    [0, 0.13],
-    [0.18, 0.012],
-    [0.35, 0.056],
-    [0.39, 0.018],
-    [0.73, 0.006],
-    [1, 0.09],
-  ]) {
-    sheen.addColorStop(offset, `rgba(255,253,239,${alpha})`);
-  }
-  ctx.fillStyle = sheen;
+  // Displacements only. Creases are areas of changing surface normal, so
+  // the same fold passes in and out of the light as the camera moves.
+  ctx.fillStyle = '#808080';
   ctx.fillRect(0, 0, w, h);
-  // Narrow crimped bands along the sealed edges of the bag.
-  for (let edge = 0; edge < 4; edge++) {
-    const length = edge % 2 === 0 ? w : h;
-    ctx.save();
-    ctx.translate(edge === 1 || edge === 2 ? w : 0, edge >= 2 ? h : 0);
-    ctx.rotate((edge * Math.PI) / 2);
-    const seal = ctx.createLinearGradient(0, 0, 0, 27);
-    seal.addColorStop(0, 'rgba(229,229,212,.46)');
-    seal.addColorStop(0.06, 'rgba(255,250,232,.06)');
-    seal.addColorStop(0.62, 'rgba(255,255,241,.18)');
-    seal.addColorStop(0.8, 'rgba(105,94,68,.25)');
-    seal.addColorStop(1, 'rgba(255,255,239,0)');
-    ctx.fillStyle = seal;
-    ctx.fillRect(0, 0, length, 27);
-    for (let i = 0; i < length; i += 5) {
-      ctx.fillStyle = `rgba(255,252,246,${0.04 + 0.15 * seededRand(i)})`;
-      ctx.fillRect(i, 4, 1.2, 4 + 9 * seededRand(i + 1));
-    }
-    ctx.restore();
-  }
-  for (let i = 1; i <= 220; i++) {
+  for (let i = 1; i <= 155; i++) {
     const x = seededRand(i * 5.6),
       y = seededRand(i * 2.4);
     const edge = i % 4;
-    const gathered = i > 58;
+    const atSeam = i > 38;
+    const len = atSeam ? 22 + seededRand(i * 0.62) ** 2 * 163 : 90 + 260 * seededRand(i * 13.4);
+    const radius = (atSeam ? 4 : 9) + seededRand(2 + i * 13.37) * (atSeam ? 12 : 28);
+    const bend = (seededRand(i * 3.11) - 0.5) * len * 0.21;
+    const strength = (atSeam ? 0.34 : 0.16) * (0.44 + seededRand(i * 1.37));
     ctx.save();
     ctx.translate(
-      gathered && edge < 2 ? (edge === 0 ? 0 : w) : w * x,
-      gathered && edge >= 2 ? (edge === 2 ? 0 : h) : h * y,
+      atSeam && edge < 2 ? (edge === 0 ? -8 : w + 8) : w * x,
+      atSeam && edge >= 2 ? (edge === 2 ? -8 : h + 8) : h * y,
     );
-    ctx.rotate((seededRand(i * 3.4) - 0.5) * 1.93 + [0, Math.PI, Math.PI / 2, -Math.PI / 2][edge]);
-    const len = gathered ? 17 + 99 * seededRand(i * 2.81) ** 2 : 60 + 310 * seededRand(i * 1.21);
-    const k = 0.09 * len + 3;
-    const wrinkle = new Path2D();
-    wrinkle.moveTo(0, 0);
-    wrinkle.bezierCurveTo(len * 0.15, k * 0.15, len * 0.48, -k, len * 0.67, -k * 0.68);
-    wrinkle.quadraticCurveTo(len * 0.8, -k * 0.5, len, 0);
-    const fade = ctx.createLinearGradient(0, 0, len, 0);
-    fade.addColorStop(0, 'rgba(255,253,240,.02)');
-    fade.addColorStop(0.18, 'rgba(255,253,240,.67)');
-    fade.addColorStop(0.52, 'rgba(255,255,250,.42)');
-    fade.addColorStop(1, 'rgba(255,252,236,0)');
-    ctx.globalAlpha = gathered ? 0.45 + seededRand(i + 17) * 0.5 : 0.17;
-    ctx.strokeStyle = fade;
-    ctx.lineWidth = 0.9 + 2.6 * seededRand(i * 12.1);
-    ctx.stroke(wrinkle);
-    ctx.translate(0, ctx.lineWidth * 0.9);
-    ctx.strokeStyle = 'rgba(63,52,30,.175)';
-    ctx.lineWidth = 0.85;
-    ctx.stroke(wrinkle);
+    const heading = [0, Math.PI, Math.PI / 2, -Math.PI / 2][edge];
+    ctx.rotate(atSeam ? heading + (seededRand(i * 3.4) - 0.5) * 2.64 : -0.86 + 0.59 * (x - 0.5));
+    // Nested, tapering ridges avoid per-pixel drawing on the loading path.
+    ctx.fillStyle = '#fff';
+    for (let k = 0; k < 12; k++) {
+      const t = (k + 0.5) / 12;
+      const width = radius * (1 - t);
+      const start = len * t * 0.24;
+      const end = len * (1 - 0.32 * t);
+      ctx.globalAlpha = strength * Math.sin(Math.PI * t) * 0.15;
+      ctx.beginPath();
+      ctx.moveTo(start, bend * t * 0.54);
+      ctx.bezierCurveTo(len * 0.29, bend + width, len * 0.56, bend * 0.66 + width, end, bend * t * 0.43);
+      ctx.bezierCurveTo(len * 0.56, bend * 0.66 - width, len * 0.29, bend - width, start, bend * t * 0.54);
+      ctx.fill();
+    }
     ctx.restore();
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return new THREE.CanvasTexture(c);
+}
+
+function createSleeveMaterial(height: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uHeight: { value: height },
+      uWeight: { value: 1 },
+    },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vViewer, vNormal;
+      void main(){
+        vUv=uv;
+        vec4 world=modelMatrix*vec4(position,1.);
+        vViewer=cameraPosition-world.xyz;
+        vNormal=normalize(mat3(modelMatrix)*normal);
+        gl_Position=projectionMatrix*viewMatrix*world;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uHeight;
+      uniform float uWeight;
+      varying vec2 vUv;
+      varying vec3 vViewer, vNormal;
+      float heightAt(vec2 coord){return texture2D(uHeight,coord).r;}
+      void main(){
+        vec2 uv = vUv;
+        vec2 px = vec2(1./768.,1./960.);
+        vec2 folded = min(uv,1.-uv)/px;
+        float dist = min(folded.x,folded.y);
+        float selvedge = 1.-smoothstep(8.,20.,dist);
+        vec2 slope = vec2(
+          heightAt(uv-px*vec2(1.,0.))-heightAt(uv+px*vec2(1.,0.)),
+          heightAt(uv-px*vec2(0.,1.))-heightAt(uv+px*vec2(0.,1.))
+        );
+        vec3 N=normalize(vNormal+vec3(slope*2.14,0.));
+        vec3 V=normalize(vViewer);
+        vec3 R=reflect(-V,N);
+        float fresnel= .036+.964*pow(1.-clamp(dot(V,N),0.,1.),5.);
+        vec2 q = mat2(.84,-.54,.54,.84)*R.xy;
+        float windowLight = (1.-smoothstep(.028,.116,abs(q.x-.39))) *
+                            (1.-smoothstep(.22,.51,abs(q.y-.12)));
+        float bounce = 1.-smoothstep(.012,.058,abs(q.y+.42));
+        float soft = pow(max(0.,dot(R,normalize(vec3(.31,-.43,1.)))),22.);
+        float glint = pow(max(0.,dot(R,normalize(vec3(.76,.63,1.)))),44.);
+        // The heat press leaves two rails and a row of fine indentations.
+        float f=max(1.,fwidth(dist));
+        float rail = 1.-smoothstep(.0,1.2+f,min(abs(dist-2.),abs(dist-13.)));
+        float along = folded.x < folded.y ? uv.y/px.y : uv.x/px.x;
+        float serration = .5+.5*sin(along*1.34);
+        float press = selvedge * (1.-smoothstep(1.,4.,fwidth(along)))*serration;
+        vec3 shine = vec3(1.,.91,.72)*(1.8*windowLight+.8*soft+6.2*glint) +
+                     vec3(.59,.78,1.)*(bounce*.89);
+        float varSeal = .74+.14*sin(uv.y*32.+uv.x*16.)+.12*sin(uv.x*61.-uv.y*13.);
+        float seal = (selvedge*.091+rail*.24+.11*press)*varSeal;
+        float mask = max(shine.r,max(shine.g,shine.b));
+        float wrinkled = smoothstep(.008,.13,length(slope));
+        float alpha = .016+seal+wrinkled*.047+min(.39, mask*.13) + fresnel*.33;
+        vec3 col = vec3(.47,.44,.39)+seal*vec3(.72,.73,.68)+shine*.28;
+        gl_FragColor=vec4(col,clamp(alpha*uWeight,0.,.84));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
 }
 
 function contactTexture(): THREE.CanvasTexture {
@@ -416,7 +452,7 @@ export class TurtleCard {
   private readonly flapMesh: THREE.Mesh;
   private readonly cardFaceMat: THREE.MeshStandardMaterial;
   private readonly cardEdgeMat: THREE.MeshStandardMaterial;
-  private readonly sleeveMat: THREE.MeshBasicMaterial;
+  private readonly sleeveMat: THREE.ShaderMaterial;
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly shadowMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private shadowScale = 0;
@@ -529,7 +565,7 @@ export class TurtleCard {
 
     // Slightly oversized clear crinkled cellophane outer sleeve catching warm HDR highlights
     const { sleeveWidth: sleeveW, sleeveHeight: sleeveH } = CARD_SIZE;
-    const sleeveGeo = new THREE.PlaneGeometry(sleeveW, sleeveH, 24, 28);
+    const sleeveGeo = new THREE.PlaneGeometry(sleeveW, sleeveH, 64, 78);
     const sPos = sleeveGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < sPos.count; i++) {
       const sx = sPos.getX(i);
@@ -540,17 +576,19 @@ export class TurtleCard {
         -Math.pow(Math.max(0, Math.abs(sx) - cardWidth * 0.48) / 0.09, 2) * 0.014 -
         Math.pow(Math.max(0, Math.abs(sy) - cardHeight * 0.48) / 0.1, 2) * 0.014;
       const edge = Math.max(Math.abs(sx) / sleeveW, Math.abs(sy) / sleeveH);
-      const ripple = THREE.MathUtils.smoothstep(edge, 0.44, 0.5) * Math.sin(24 * sx + 11 * sy) * 0.014;
-      sPos.setXYZ(i, sx + ripple * 0.8, sy + ripple, wave + edgeDrop);
+      const seam = THREE.MathUtils.smoothstep(edge, 0.43, 0.5);
+      const drape = Math.sin(6.2 * sx + 3.5 * sy) + 0.28 * Math.sin(23 * sy - 15.3 * sx);
+      const pinch = Math.cos(3.1 * sx + 7.2 * sy) * Math.sin(15 * sx + 19 * sy);
+      sPos.setXYZ(
+        i,
+        sx + seam * drape * 0.0031,
+        sy + seam * pinch * 0.004,
+        wave + edgeDrop + seam * (drape * 0.004 + pinch * 0.0033),
+      );
     }
     sleeveGeo.computeVertexNormals();
 
-    this.sleeveMat = new THREE.MeshBasicMaterial({
-      map: sleeve,
-      color: new THREE.Color(1.28, 1.19, 1.04),
-      transparent: true,
-      depthWrite: false,
-    });
+    this.sleeveMat = createSleeveMaterial(sleeve);
     this.sleeveMesh = new THREE.Mesh(sleeveGeo, this.sleeveMat);
     this.sleeveMesh.position.set(0, 0.012, cardThickness + 0.026);
     this.sleeveMesh.renderOrder = 5;
@@ -630,7 +668,7 @@ export class TurtleCard {
     this.group.rotateZ(this.baseRotZ - (1 - eased) * 0.04);
     this.cardFaceMat.opacity = this.cardEdgeMat.opacity = eased;
     this.flapMat.opacity = 0.92 * eased;
-    this.sleeveMat.opacity = eased * (0.43 + warmth * 0.21);
+    this.sleeveMat.uniforms.uWeight.value = eased * (0.65 + warmth * 0.18);
     this.shadowMat.opacity = eased * (1 - Math.min(1, height)) * (this.onPage ? 0.74 : 0.98);
     this.shadowMesh.position.z = -0.004 - height / this.group.scale.z;
   }

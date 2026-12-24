@@ -17,7 +17,7 @@ void main() {
 
 const DESK_FRAGMENT_SHADER = /* glsl */ `
 ${FOLD_GLSL}
-uniform float uTurning;
+uniform float uTurning, uWindowOffset;
 uniform sampler2D uWood;
 uniform float uLoaded;
 uniform float uSunShaftAngle, uWarmth, uAmbientCoolness, uTime;
@@ -75,7 +75,7 @@ void main() {
   vec2 L = vec2(cos(a), sin(a));
   vec2 across = vec2(-L.y,L.x);
   float u = dot(p,L);
-  float v = dot(p,across) + .09;
+  float v = dot(p,across) + .09 - uWindowOffset * 4.;
 
   // Penumbra of window jambs and a slow, out-of-focus leaf canopy.
   float breeze = sin(.255*uTime)*.065 + sin(.63*uTime)*.024;
@@ -87,7 +87,10 @@ void main() {
   float sun = (mainPane + .48*sidePane) * mix(canopy,1.,.24) * smoothstep(-5.4,4.,u);
   vec3 ambient = mix(vec3(.053,.088,.15),vec3(.026,.063,.125),uAmbientCoolness);
   vec3 warm = mix(vec3(.56,.49,.41),vec3(1.01,.71,.42),uWarmth);
-  vec3 light = ambient + warm * (sun * .57 + spill * .045);
+  float shade = smoothstep(.34,.96,uAmbientCoolness);
+  warm = mix(warm,vec3(.148,.367,.71), shade);
+  ambient *= mix(vec3(1.), vec3(.49,.72,1.28), shade);
+  vec3 light = ambient + warm * ((sun * .57 + spill * .045) * (1.-.47*shade));
   vec3 reflected = reflect(-V,N);
   float gloss = exp(-10.5 * pow(length(reflected.xy-vec2(.48,.18)),2.));
   vec3 col = pigment * light;
@@ -522,6 +525,7 @@ export class DeskEnvironment {
         uWood: { value: null },
         uLoaded: { value: 0 },
         uTurning: { value: 0 },
+        uWindowOffset: { value: 0 },
         uBook: { value: new THREE.Vector2(1, 0.35) },
         uSunShaftAngle: { value: -0.58 },
         uWarmth: { value: 0.85 },
@@ -573,13 +577,14 @@ export class DeskEnvironment {
     this.deskMat.needsUpdate = true;
   }
 
-  public update(sunShaftAngle: number, warmth: number, ambientCoolness: number, timeSec: number, turn: number): void {
+  public update(sunShaftAngle: number, warmth: number, ambientCoolness: number, timeSec: number, turn: number, offset: number): void {
     const u = this.deskMat.uniforms;
     u.uSunShaftAngle.value = sunShaftAngle;
     u.uWarmth.value = warmth;
     u.uAmbientCoolness.value = ambientCoolness;
     u.uTime.value = timeSec;
     u.uTurning.value = turn;
+    u.uWindowOffset.value = offset;
   }
 
   public dispose(): void {

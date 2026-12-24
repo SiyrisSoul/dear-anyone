@@ -87,8 +87,8 @@ export function fitPage(
   const lower = h * (keepsake ? (h / w < 0.85 ? 0.666 : 0.683) : scorching ? 0.69 : 0.878);
   const lines = page.lines.filter(l => l.words.length);
   const maxWidth = room - (reply ? 0.025 * w : 0);
-  const target = Math.max(20.5 * pixels, w * (reprise ? 0.103 : closing ? 0.065 : 0.048));
-  const goal = Math.min(target, w * (reprise ? 0.118 : 0.079));
+  const target = Math.max(20.5 * pixels, w * (reprise ? 0.139 : closing ? 0.065 : 0.048));
+  const goal = Math.min(target, w * (reprise ? 0.14 : 0.079));
   const title = getFont('female', fontsFailed, true);
   const titleSize = Math.max(w * 0.061, goal * 1.17);
   ctx.font = title.weight + ' ' + titleSize + 'px ' + title.cssFamily;
@@ -120,7 +120,7 @@ export function fitPage(
   const longest = Math.max(0, ...rows.map(r => r.width + r.indent));
   const slack = room - longest;
   const textX = marginLeft + slack * (reprise || closing ? 0.50 : reply ? 0.63 : 0.30);
-  const bias = keepsake ? 0.53 : closing ? 0.5 : 0.43;
+  const bias = keepsake ? 0.53 : closing ? 0.5 : reprise ? .461 : 0.43;
   const top = upper + (roomHeight - blockHeight) * bias;
   const headingX = marginLeft + Math.max(0, Math.min(textX - marginLeft, room - titleAdvance * headingFontSize / titleSize));
   const headingBaselineY = top + 0.81 * headingFontSize;
@@ -142,6 +142,7 @@ export function fitPage(
   });
   return {
     pageKey, widthPx, heightPx, viewportWidth: cssWidth, fontSize,
+    writingSlope: reprise && rows.length === 1 ? .223 : 0,
     headingText: page.heading, headingFontSize, headingBaselineY, headingX,
     lineSpacing, marginLeft, marginRight, visualLines, fontsFailed,
     minLyricCssPx: Math.min(fontSize, ...rows.map(row => row.size)) / pixels,

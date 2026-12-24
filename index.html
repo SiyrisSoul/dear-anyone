@@ -13,6 +13,33 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23051014'/%3E%3Crect x='5' y='4' width='22' height='24' rx='1' fill='%23278896'/%3E%3Crect x='9' y='4' width='1' height='24' fill='%23051014' opacity='0.45'/%3E%3Crect x='14' y='13' width='9' height='1.6' fill='%23e4c052'/%3E%3Crect x='14' y='17' width='6' height='1.6' fill='%23e4c052' opacity='0.8'/%3E%3C/svg%3E"
     />
+    <style>
+      /* Let the EP art paint before the 3D engine is ready. The player reuses
+         this element rather than requesting another poster during startup. */
+      .boot-curtain {
+        position: fixed; inset: 0; display: grid; place-items: center; z-index: 60;
+        color: #eadbbd; background: radial-gradient(ellipse at 50% 36%,#172d30,#051014 72%);
+      }
+      .boot-center { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px; }
+      .boot-art {
+        width: min(78vw, 69vh, 680px); height: auto; aspect-ratio: 1;
+        transform: perspective(1600px) rotateX(7deg) rotateZ(-3deg);
+        border-radius: 1% 3% 3% 1%; box-shadow: -7px 16px 36px #0007, 0 6px 14px #0006;
+      }
+      .boot-track { width: min(44vw, 36vh, 260px); height: 1px; margin-top: 14px; background: #f3cc8833; }
+      .boot-status { margin: 0; font: italic 16px Georgia, serif; color: #eadbbdc9; }
+      .boot-static {
+        position: fixed; bottom: max(env(safe-area-inset-bottom), 10px); left: 50%; transform: translateX(-50%);
+        padding: 12px; white-space: nowrap; color: #f1ce85; font: 16px Georgia, serif; text-underline-offset: .21em;
+        animation: show-static 0s 6s backwards;
+      }
+      @keyframes show-static { from { visibility: hidden; } }
+      @media (max-height: 470px) {
+        .boot-art { width: min(65vw, 54vh); }
+        .boot-center { gap: 10px; }
+        .boot-track { margin-top: 6px; }
+      }
+    </style>
     <noscript>
       <style>
         #app { display: none; }
@@ -21,7 +48,18 @@
     </noscript>
   </head>
   <body style="background:#051014">
-    <div id="app"></div>
+    <div id="app">
+      <div class="boot-curtain">
+        <div class="boot-center">
+          <img class="boot-art" alt="Dear Anyone" src="/media/Dear-Anyone.jpg" crossorigin="anonymous" fetchpriority="high" />
+          <div class="boot-track" role="progressbar" aria-label="Preparing the journal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span class="boot-track-fill"></span>
+          </div>
+          <p role="status" class="boot-status">Opening the journal…</p>
+        </div>
+        <a class="boot-static" href="/static.html">Open the simple player</a>
+      </div>
+    </div>
     <noscript>
       <div
         style="

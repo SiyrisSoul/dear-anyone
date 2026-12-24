@@ -1,3 +1,4 @@
+import { DEW_GLSL } from './dew.glsl';
 import { MARKER_GLSL } from './marker.glsl';
 import { FOLD_GLSL } from './fold.glsl';
 import { BURN_FIELD_GLSL } from './burnField.glsl';
@@ -6,6 +7,7 @@ export const PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
 ${FOLD_GLSL}
 ${MARKER_GLSL}
+${DEW_GLSL}
 
 uniform sampler2D uPageTex;
 uniform sampler2D uProtectTex;
@@ -14,6 +16,7 @@ uniform float uEdgeBurn;
 uniform float uBurnSeed;
 uniform float uEmberIntensity;
 uniform float uTime;
+uniform float uWindowOffset;
 uniform float uLightShaftAngle;
 uniform float uLightShaftWarmth;
 uniform float uAmbientCoolness;
@@ -129,13 +132,14 @@ void main() {
 
   vec3 N = safeNormalize(vNormal, vec3(0.0, 0.0, 1.0));
   if (!gl_FrontFacing) N = -N;
-  float rawAngle = mix(uLightShaftAngle, 0.62, clamp(uCoverAlignBlend, 0.0, 1.0));
+  float blueHour = smoothstep(.32,.97,uAmbientCoolness);
+  float rawAngle = mix(uLightShaftAngle, .445, uCoverAlignBlend);
   float sunRad = max(abs(rawAngle) * 0.73, 0.29);
   vec2 beamAxis = vec2(cos(sunRad), sin(sunRad));
   vec2 beamPerp = vec2(-beamAxis.y, beamAxis.x);
   float foliage = fbm4(stock * 4.5 + vec2(sin(uTime * 0.17) * 0.12, uTime * 0.011)) - 0.46;
-  float perpDist = dot(uv - vec2(0.497, 0.56), beamPerp) + foliage * 0.082;
-  float width = 0.355 + 0.028 * uTwinFlameWarmth;
+  float perpDist = dot(uv - vec2(.497, .548), beamPerp) + foliage * .101 - uWindowOffset;
+  float width = .342 + .031 * uTwinFlameWarmth - .045 * blueHour - .094 * uCoverAlignBlend;
   float shaftMask = 1.0 - smoothstep(0.092, width, abs(perpDist));
   float penumbra = 1.0 - smoothstep(0.31, 0.61, abs(perpDist));
   float spill = exp(-80.0 * (perpDist - 0.49) * (perpDist - 0.49));
@@ -151,7 +155,11 @@ void main() {
   vec3 ambient = mix(vec3(0.061, 0.097, 0.115), vec3(0.047, 0.092, 0.136), cooler);
   ambient += vec3(0.225, 0.203, 0.178) * (0.96 * bounce + penumbra * 0.45);
   vec3 direct = mix(vec3(0.83, 0.81, 0.78), vec3(1.08, 0.81, 0.54), uLightShaftWarmth);
+  ambient = mix(ambient, vec3(.023,.063,.114) + vec3(.136,.191,.266) * (bounce + penumbra * .39), blueHour);
+  direct = mix(direct, vec3(.266,.50,.805), blueHour);
   direct *= window * (1.0 + uAudioEnergy * 0.08);
+  ambient = mix(ambient, vec3(.025,.044,.062) + bounce * vec3(.118,.105,.084), uCoverAlignBlend);
+  direct = mix(direct, vec3(1.16,.743,.352), uCoverAlignBlend);
   vec3 L = normalize(vec3(0.66, 0.55, 0.62));
   vec3 V = normalize(cameraPosition - vWorldPos);
   float ndl = max(0.0, dot(N, L));
@@ -159,15 +167,22 @@ void main() {
   float gutter = smoothstep(0.0, 0.08, uv.x);
   float ao = (0.2 + 0.8 * gutter) * mix(0.62, 1.0, smoothstep(0.01, 0.065, edge));
   float lowSun = smoothstep(0.11, 0.61, uv.x + uv.y * 0.5);
-  float twin = uTwinFlameWarmth * (exp(-52.0 * dot(uv - 0.37, uv - 0.37)) + exp(-49.0 * dot(uv - 0.64, uv - 0.64)));
+  float separation = mix(.29,.078,uTwinFlameWarmth);
+  vec2 sunA = (uv - vec2(.515-separation,.53-separation*.48)) * vec2(.89,1.19);
+  vec2 sunB = (uv - vec2(.515+separation,.53+separation*.48)) * vec2(.91,1.25);
+  float twin = uTwinFlameWarmth * (exp(-67.0 * dot(sunA,sunA)) + exp(-74.0 * dot(sunB,sunB)));
   vec3 irradiance = ambient * (0.8 + 0.3 * ndl);
   irradiance += direct * (sunShaft + 0.35 * twin) * (0.42 + 0.95 * ndl) * (0.64 + 0.36 * lowSun);
+  // Cooler indirect light preserves the deep blue-black ink. A paper
+  // margin can go dark while the center remains readable under cloud.
   vec3 col = albedo * irradiance * ao * (1.0 + relief);
+  col += albedo * vec3(.057,.033,.009) * twin;
   if (!gl_FrontFacing) {
     float graze = pow(1. - clamp(dot(N,V),0.,1.),2.);
     float sky = .46 + .54 * smoothstep(-.16,.85, vWorldPos.z);
     float softbox = .46 + .54 * smoothstep(-1.35,1.,.63*vWorldPos.y - .35*vWorldPos.x);
     vec3 transmitted = vec3(.545,.385,.218) * (sky * softbox) * (.63 + .4 * graze);
+    transmitted *= mix(vec3(1.),vec3(.35,.76,1.70),blueHour);
     col = albedo * (irradiance * .46 + transmitted) * (1. + relief);
     col += vec3(.16,.084,.029) * (graze + .74 * (1. - smoothstep(.0002,.003,edge)));
     float cylinder = smoothstep(-.10, .80, N.x);
@@ -187,6 +202,8 @@ void main() {
   if (uIncomingTurnShadow > 0.001 && uIncomingTurnShadow < 0.999) {
     col *= 1. - vec3(1.,.94,.84) * foldShadow(uIncomingTurnShadow,uv);
   }
+
+  if (gl_FrontFacing) col = onPaper(col, uv, tooth, V, uHeightScale);
 
   // Gentle vertical hairline split-screen line (Track 2 subtle cue)
   if (uSplitLineAlpha > 0.002) {

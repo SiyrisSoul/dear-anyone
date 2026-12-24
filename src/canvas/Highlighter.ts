@@ -62,11 +62,13 @@ export const MAX_MARKS = 24;
 
 export class Marker {
   readonly grid = new Vector4();
+  readonly script = new Vector4();
   readonly strokes = Array.from({length: MAX_MARKS}, () => new Vector4());
   readonly pigment = Array.from({length: MAX_MARKS}, () => new Vector4());
   readonly accents = Array.from({length: MAX_MARKS}, () => new Vector4());
   readonly uniforms = {
     uGrid: { value: this.grid },
+    uScript: { value: this.script },
     uStrokes: { value: this.strokes },
     uPigment: { value: this.pigment },
     uAccents: { value: this.accents },
@@ -75,6 +77,15 @@ export class Marker {
   update(layout: PageLayout, time: number, hesitate: boolean): void {
     const { visualLines: rows, widthPx: w, heightPx: h } = layout;
     this.grid.set(rows[0]?.baselineY / h || 0, layout.lineSpacing / h, Math.min(rows.length, MAX_MARKS), h / w);
+    const last = rows.at(-1);
+    if (last) {
+      const x = (last.x + last.width * .681) / w;
+      const r = Math.min(.023, Math.max(.019, 7.7 / layout.viewportWidth));
+      const y = last.baselineY + last.fontSize * .375 + r * w - layout.writingSlope * (x - .5) * w;
+      this.script.set(layout.writingSlope * w / h, x, Math.max(.083, 1 - y / h), r);
+    } else {
+      this.script.set(0, 0, 0, 0);
+    }
     for (let i = 0; i < this.grid.z; i++) {
       const line = rows[i];
       const em = line.fontSize;
