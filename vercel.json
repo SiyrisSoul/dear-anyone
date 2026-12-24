@@ -18,15 +18,5 @@
         }
       ]
     }
-  ],
-  "rewrites": [
-    {
-      "source": "/static.html",
-      "destination": "/static.html"
-    },
-    {
-      "source": "/((?!media/|assets/|favicon).*)",
-      "destination": "/index.html"
-    }
   ]
 }

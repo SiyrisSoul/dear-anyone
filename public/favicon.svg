@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Dear Anyone</title>
+  <defs>
+    <linearGradient id="paper" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#faeecd"/>
+      <stop offset="1" stop-color="#dfb776"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="1" width="58" height="62" rx="8" fill="#103c39"/>
+  <path d="M13 5h39q5 0 5 5v44q0 5-5 5H13Z" fill="url(#paper)"/>
+  <path d="M8 9v46" stroke="#b99a59" stroke-width="2" stroke-linecap="round"/>
+  <path d="M13 34 56 22v12L13 46Z" fill="#f3bb1b"/>
+  <path d="M19 27C28 14 49 8 51 21c2 13-19 29-32 29l5-4m11-29L23 48"
+    fill="none" stroke="#10282b" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

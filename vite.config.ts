@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: '/',
+  // Only the journal and the listening edition have pages. Missing URLs should return 404.
+  appType: 'mpa',
   // This is a single-page film. Ship its small stylesheet in the document
   // so the very first frame never waits for a second network round trip.
   plugins: [{
