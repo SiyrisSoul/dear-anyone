@@ -66,9 +66,13 @@ export class TranscriptDrawer {
       .join('');
 
     this.dialogEl.innerHTML = `
+      <div class="transcript-sheet-edge" aria-hidden="true"></div>
       <header class="transcript-header">
-        <div class="transcript-tabs" role="tablist" aria-label="Choose song transcript">
-          ${tabsHtml}
+        <div class="transcript-heading-block">
+          <span class="transcript-eyebrow" aria-hidden="true">Archival Letter</span>
+          <div class="transcript-tabs" role="tablist" aria-label="Choose song transcript">
+            ${tabsHtml}
+          </div>
         </div>
         <button
           type="button"

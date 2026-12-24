@@ -68,7 +68,8 @@ export function getPageSurfacePointAndNormal(
 
 /** Subdivided plane mesh matching desktop (96x96) vs mobile/low (56x56) density. */
 export function createPageGeometry(qualityTier: QualityTier): THREE.PlaneGeometry {
-  const segs = qualityTier === 'high' ? 96 : qualityTier === 'medium' ? 72 : 56;
+  const segs =
+    qualityTier === 'ultra' ? 112 : qualityTier === 'high' ? 96 : qualityTier === 'medium' ? 72 : 56;
   return new THREE.PlaneGeometry(PAGE_WIDTH, PAGE_HEIGHT, segs, segs);
 }
 

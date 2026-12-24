@@ -162,6 +162,7 @@ function estimateDisplayedPageWidthCss(viewportWidth: number, viewportHeight: nu
 }
 
 function getAnisotropy(tier: QualityTier): number {
+  if (tier === 'ultra') return 16;
   if (tier === 'high') return 8;
   if (tier === 'medium') return 4;
   return 2;
@@ -1310,6 +1311,133 @@ export class PageTextureRenderer {
     }
 
     return tex;
+  }
+
+  /**
+   * Renders the clean outgoing page snapshot (highlighted ink, ruled paper, protection mask)
+   * used on `turningOutMesh` so page turns sweep seamlessly with zero texture pop.
+   */
+  public renderOutgoingSheet(
+    page: LyricPage,
+    trackTime: number,
+    cueState: CueState,
+    widthPx: number,
+    heightPx: number,
+    viewportWidth: number,
+    viewportHeight: number,
+    qualityTier: QualityTier
+  ): { colorTexture: THREE.CanvasTexture; protectTexture: THREE.CanvasTexture } {
+    const w = Math.max(256, Math.round(widthPx));
+    const h = Math.max(256, Math.round(heightPx));
+    const pageKey = this.getPageCacheKey(page);
+    const cacheKey = `out:${pageKey}:${w}x${h}:vw${Math.round(viewportWidth)}:${qualityTier}:${this.fontsFailed ? 'fb' : 'ok'}`;
+
+    const cached = this.underSheetCache.get(cacheKey);
+    if (cached) {
+      this.underSheetCache.delete(cacheKey);
+      this.underSheetCache.set(cacheKey, cached);
+      return { colorTexture: cached, protectTexture: this.protectTexture };
+    }
+
+    const canvas = createOffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const basePaper = getPaperBaseCanvas(w, h, page.burnSeed);
+      ctx.drawImage(basePaper, 0, 0, w, h);
+
+      const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
+      drawRuledLines(ctx, {
+        width: w,
+        height: h,
+        baselinesY: layout.baselinesY,
+        lineSpacing: layout.lineSpacing,
+        seed: page.burnSeed,
+        alpha: 0.31,
+      });
+
+      if (cueState.embossOpeningAmount > 0.01) {
+        drawEmbossedOpeningLoops(ctx, w, h, cueState.embossOpeningAmount, page.burnSeed);
+      }
+
+      // Draw settled final highlighter strokes at end of outgoing page
+      const settledTime = Math.max(trackTime, page.displayEnd_s);
+      const tooth = getPaperToothMask(w, h);
+      const strokeLines: HighlighterStrokeLine[] = layout.visualLines.map((vl) => ({
+        lineKey: vl.lineKey,
+        seed: vl.seed,
+        x: vl.x,
+        baselineY: vl.baselineY,
+        fontSize: vl.fontSize,
+        width: vl.width,
+        start_s: vl.start_s,
+        end_s: vl.end_s,
+        ribbonTopOffset: vl.fontSize * (vl.voice === 'male' ? 0.58 : 0.52),
+        ribbonBottomOffset: vl.fontSize * (vl.voice === 'male' ? 0.16 : 0.2),
+        words: vl.words.map((ws) => ({
+          word: ws.word,
+          x: ws.x,
+          width: ws.width,
+          progress: 1,
+          elapsedAfterEnd: Math.max(0, settledTime - ws.word.end_s),
+        })),
+      }));
+      paintHighlighterLayer(ctx, w, h, strokeLines, tooth, {
+        trackTime: settledTime,
+        hesitateCallActive: false,
+        spacebarGapActive: false,
+      });
+
+      // Heading if page 0
+      if (layout.headingText) {
+        const headingFont = getFontSpec(page.voice, this.fontsFailed, true);
+        ctx.save();
+        ctx.font = `${headingFont.weight} ${layout.headingFontSize}px ${headingFont.cssFamily}`;
+        ctx.fillStyle = PAPER_PALETTE.inkFemale;
+        ctx.globalAlpha = 0.88;
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(layout.headingText, layout.headingX, layout.headingBaselineY);
+        ctx.restore();
+      }
+
+      // Crisp dark handwritten ink
+      for (const vl of layout.visualLines) {
+        if (vl.isBlank || vl.words.length === 0) continue;
+        ctx.save();
+        ctx.font = `${vl.fontWeight} ${vl.fontSize}px ${vl.fontFamily}`;
+        ctx.fillStyle = vl.voice === 'male' ? '#192028' : '#15191d';
+        ctx.textBaseline = 'alphabetic';
+        for (const vw of vl.words) {
+          ctx.save();
+          ctx.translate(vl.x + vw.x, vl.baselineY + vw.baselineJitter);
+          ctx.rotate(vw.tiltRad);
+          ctx.fillText(vw.word.text, 0, 0);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = getAnisotropy(qualityTier);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+
+    this.underSheetCache.set(cacheKey, tex);
+    while (this.underSheetCache.size > 6) {
+      const oldestKey = this.underSheetCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldTex = this.underSheetCache.get(oldestKey);
+      oldTex?.dispose();
+      this.underSheetCache.delete(oldestKey);
+    }
+
+    return { colorTexture: tex, protectTexture: this.protectTexture };
   }
 
   public getColorTexture(): THREE.CanvasTexture {

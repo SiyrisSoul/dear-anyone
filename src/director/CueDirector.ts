@@ -1,5 +1,7 @@
 import { TRACKS } from '../data/tracks';
-import type { CameraTarget, CueState, LyricPage, TrackId } from '../types';
+import type { CameraTarget, CueState, LyricPage, TrackId, TurtlePosOffset } from '../types';
+
+export const TURN_DURATION_S = 1.15;
 
 function clamp01(value: number): number {
   if (value <= 0) return 0;
@@ -24,15 +26,38 @@ function pulse(start: number, peakStart: number, peakEnd: number, end: number, x
   return 1;
 }
 
-export function computePageTurnProgress(time: number, page: LyricPage): number {
-  const duration = TRACKS[page.trackId].durationSec;
-  // Do not turn away from the final sheet of a track.
-  if (page.displayEnd_s >= duration - 0.05) {
-    return 0;
+function computeSheetProgress(time: number, page: LyricPage): number {
+  return clamp01((time - page.displayStart_s) / Math.max(0.5, page.displayEnd_s - page.displayStart_s));
+}
+
+function computePageTurnOut(
+  time: number,
+  page: LyricPage,
+  reducedMotion: boolean
+): { outgoingPageIndex: number | null; pageTurnOutProgress: number } {
+  if (page.pageIndex === 0 || reducedMotion) {
+    return { outgoingPageIndex: null, pageTurnOutProgress: 1 };
   }
-  const pageSpan = Math.max(0.01, page.displayEnd_s - page.displayStart_s);
-  const turnWindow = Math.min(0.85, pageSpan * 0.25);
-  return smoothstep(page.displayEnd_s - turnWindow, page.displayEnd_s, time);
+  const pageTurnOutProgress = smoothstep(
+    page.displayStart_s,
+    page.displayStart_s + TURN_DURATION_S,
+    time
+  );
+  const outgoingPageIndex = pageTurnOutProgress < 0.998 ? page.pageIndex - 1 : null;
+  return { outgoingPageIndex, pageTurnOutProgress };
+}
+
+function computeTrack1BridgeBurn(t: number): number {
+  if (t < 158.33) return lerp(0.06, 0.48, smoothstep(155.2, 158.33, t));
+  if (t < 160.2) return lerp(0.48, 0.58, smoothstep(158.33, 160.2, t));
+  if (t < 164.0) return lerp(0.58, 0.64, smoothstep(160.2, 164.0, t));
+  if (t < 170.0) return lerp(0.64, 0.68, smoothstep(164.0, 170.0, t));
+  return 0.68;
+}
+
+/** Legacy helper kept for backwards compatibility; seated activePageMesh stays at 0. */
+export function computePageTurnProgress(_time: number, _page: LyricPage): number {
+  return 0;
 }
 
 function computeTrack1CueState(
@@ -44,6 +69,8 @@ function computeTrack1CueState(
   const duration = TRACKS.track1.durationSec;
   const t = Math.max(0, Math.min(duration, time));
   const energy = clamp01(audioEnergy);
+  const sheetProgress = computeSheetProgress(t, page);
+  const { outgoingPageIndex, pageTurnOutProgress } = computePageTurnOut(t, page, reducedMotion);
 
   const isFinalSilence = t >= 252.23;
   const isSparseFinal = t >= 244.48;
@@ -58,34 +85,83 @@ function computeTrack1CueState(
   // Second chorus: embossed "I'm sorry" pressure marks peak around "You never said you're sorry".
   const embossApologyAmount = pulse(121.15, 131.36, 139.0, 146.5, t);
 
-  // Bridge burn accelerates through lower-right corner around "I kept my word enough for two" (158.33–160.24s).
+  // Strictly monotonic burn physics per sheet across Track 1.
   let burnAmount = 0;
-  if (t >= 155.2 && t <= 171.0) {
-    burnAmount = pulse(155.2, 160.2, 163.4, 171.0, t) * 0.58;
-  } else if (t >= 189.06 && t < 244.48) {
-    burnAmount = 0.08 * (1 - smoothstep(236, 244.48, t));
+  let edgeBurnAmount = 0.02;
+  let emberIntensity = 0;
+  let smokeIntensity = 0;
+
+  if (t < 14.03) {
+    // Opening stillness.
+    burnAmount = 0;
+    edgeBurnAmount = 0.02;
+    emberIntensity = 0;
+    smokeIntensity = 0;
+  } else if (t < 155.2) {
+    // Outer-edge singe climbs smoothly: 0.02 (14s) -> 0.18 (55s) -> 0.38 (125s) -> 0.56 (155s).
+    if (t < 55) {
+      edgeBurnAmount = lerp(0.02, 0.18, smoothstep(14.03, 55, t));
+    } else if (t < 125) {
+      edgeBurnAmount = lerp(0.18, 0.38, smoothstep(55, 125, t));
+    } else {
+      edgeBurnAmount = lerp(0.38, 0.56, smoothstep(125, 155.2, t));
+    }
+
+    if (page.pageIndex >= 1) {
+      if (t < 68) {
+        burnAmount = sheetProgress * 0.07;
+        emberIntensity = reducedMotion ? 0 : lerp(0.08, 0.22, sheetProgress);
+        smokeIntensity = 0;
+      } else if (t < 121) {
+        burnAmount = sheetProgress * 0.11;
+        emberIntensity = reducedMotion ? 0 : lerp(0.16, 0.28, sheetProgress);
+        smokeIntensity = reducedMotion ? 0 : lerp(0.12, 0.24, sheetProgress);
+      } else {
+        burnAmount = sheetProgress * 0.16;
+        emberIntensity = reducedMotion ? 0 : lerp(0.24, 0.38, sheetProgress);
+        smokeIntensity = reducedMotion ? 0 : lerp(0.18, 0.32, sheetProgress);
+      }
+    }
+  } else if (t < 189.06) {
+    // Bridge burn climbs strictly monotonically (pageIndex 9 holds "I kept my word enough for two").
+    const bridgeBurn = computeTrack1BridgeBurn(t);
+    burnAmount = page.pageIndex === 8 ? Math.max(sheetProgress * 0.16, bridgeBurn) : bridgeBurn;
+    edgeBurnAmount = lerp(0.56, 0.66, smoothstep(155.2, 184.0, t));
+
+    if (!reducedMotion) {
+      if (t < 156.0) {
+        emberIntensity = lerp(0.38, 0.85, smoothstep(155.2, 156.0, t));
+        smokeIntensity = lerp(0.32, 0.68, smoothstep(155.2, 156.0, t));
+      } else if (t < 168.0) {
+        const peakCurve = pulse(156.0, 158.5, 163.5, 168.0, t);
+        emberIntensity = clamp01(lerp(0.85, 0.94, peakCurve) + energy * 0.04);
+        smokeIntensity =
+          t < 162.0
+            ? lerp(0.68, 0.85, smoothstep(156.0, 162.0, t))
+            : lerp(0.85, 0.68, smoothstep(162.0, 189.06, t));
+      } else {
+        emberIntensity = lerp(0.85, 0.62, smoothstep(168.0, 189.06, t));
+        smokeIntensity = lerp(0.85, 0.68, smoothstep(162.0, 189.06, t));
+      }
+    }
+  } else if (!isSparseFinal) {
+    // Spaced late sheets (189.06 <= t < 244.48): fresh sheet with gentle singe memory.
+    burnAmount = sheetProgress * 0.04;
+    edgeBurnAmount = lerp(0.38, 0.22, smoothstep(189.06, 244.48, t));
+    emberIntensity = reducedMotion ? 0 : 0.1 * (1 - smoothstep(189.0, 232.0, t));
+    smokeIntensity = reducedMotion ? 0 : 0.08 * (1 - smoothstep(189.0, 224.0, t));
+  } else {
+    // Final sparse sheet (t >= 244.48, "Why am I crying?").
+    burnAmount = 0;
+    edgeBurnAmount = 0.18;
+    emberIntensity = 0;
+    smokeIntensity = 0;
   }
 
-  // Slow outer-edge burn climbs gently through the chorus & bridge, lingering softly after 189s.
-  const edgeBurnAmount = isSparseFinal
-    ? lerp(0.32, 0.24, smoothstep(244.48, 258.0, t))
-    : lerp(0.03, 0.56, smoothstep(32, 164, t)) - 0.14 * smoothstep(189.06, 232, t);
-
-  // Ember seam glows intensely during bridge burn, then cools cleanly to 0 before final sheet (244.48s).
-  const rawEmber =
-    pulse(154.0, 158.33, 161.4, 168.5, t) * 0.94 +
-    pulse(120.5, 128.0, 139.0, 147.0, t) * 0.16 +
-    pulse(168.5, 172.0, 224.0, 242.0, t) * 0.12;
-  const emberBoost = !reducedMotion && rawEmber > 0.2 ? energy * 0.06 : 0;
-  const emberIntensity = reducedMotion ? 0 : clamp01(rawEmber + emberBoost);
-
-  // Sparse rising smoke wisps follow the active bridge burn and die out cleanly afterward.
-  const rawSmoke = pulse(155.5, 158.5, 161.5, 170.5, t) * 0.78;
-  const smokeIntensity = reducedMotion ? 0 : clamp01(rawSmoke);
-
-  // Diagonal warm amber shaft glides gently in the opening and settles calmly at the end.
+  // Diagonal warm amber shaft glides gently in the opening and settles completely still at 252.23s.
   const introGlide = t < 14.03 ? Math.sin(t * 0.24) * 0.06 : 0;
-  const lightShaftAngle = reducedMotion ? 0.58 : 0.58 + introGlide + Math.sin(t * 0.05) * 0.025;
+  const lightShaftAngle =
+    reducedMotion || isFinalSilence ? 0.58 : 0.58 + introGlide + Math.sin(t * 0.05) * 0.025;
   const lightShaftWarmth = clamp01(
     0.78 +
       pulse(154, 159, 165, 174, t) * 0.16 -
@@ -98,6 +174,14 @@ function computeTrack1CueState(
 
   // Capillary teardrop stain rises near the bottom of the almost-blank final sheet.
   const teardropAlpha = smoothstep(245.2, 254.0, t) * 0.85;
+
+  const dustIntensity = reducedMotion
+    ? 0
+    : isFinalSilence
+      ? 0.28
+      : t >= 155.2 && t < 189.06
+        ? 1.0
+        : 0.85;
 
   const audioReactivityScale =
     reducedMotion || isFinalSilence
@@ -112,10 +196,10 @@ function computeTrack1CueState(
     ? { x: 0, y: 0, z: 3.25, rotZ: 0 }
     : isSparseFinal
       ? {
-          x: lerp(0.02, 0, smoothstep(244.48, 254, t)),
-          y: lerp(-0.02, -0.01, smoothstep(244.48, 254, t)),
-          z: lerp(3.26, 3.16, smoothstep(244.48, 255, t)),
-          rotZ: lerp(-0.006, 0, smoothstep(244.48, 254, t)),
+          x: lerp(0.02, 0, smoothstep(244.48, 252.23, t)),
+          y: lerp(-0.02, -0.01, smoothstep(244.48, 252.23, t)),
+          z: lerp(3.26, 3.16, smoothstep(244.48, 252.23, t)),
+          rotZ: lerp(-0.006, 0, smoothstep(244.48, 252.23, t)),
         }
       : {
           x: Math.sin(t * 0.07) * 0.045,
@@ -132,10 +216,12 @@ function computeTrack1CueState(
     trackId: 'track1',
     time: t,
     pageIndex: page.pageIndex,
+    outgoingPageIndex,
+    pageTurnOutProgress,
     burnAmount: clamp01(burnAmount),
     edgeBurnAmount: clamp01(edgeBurnAmount),
-    emberIntensity,
-    smokeIntensity,
+    emberIntensity: clamp01(emberIntensity),
+    smokeIntensity: clamp01(smokeIntensity),
     lightShaftAngle,
     lightShaftWarmth,
     ambientCoolness,
@@ -143,15 +229,19 @@ function computeTrack1CueState(
     embossOpeningAmount: clamp01(embossOpeningAmount),
     coverAlignBlend: 0,
     turtleVisibility: 0,
+    turtleLift: 0,
+    turtlePosOffset: { du: 0, dv: 0, rotZ: 0 },
+    turtleCardVisibility: 0,
     turtleGlow: 0,
     twinFlameWarmth: 0,
     splitScreenLineAlpha: 0,
+    dustIntensity,
     audioReactivityScale,
     cameraTarget,
     hesitateCallActive,
     spacebarGapActive: false,
     isMaleVoiceSection: false,
-    pageTurnProgress: computePageTurnProgress(t, page),
+    pageTurnProgress: 0,
     teardropAlpha: clamp01(teardropAlpha),
     isFinalSilence,
     isQuietPassage: false,
@@ -167,6 +257,8 @@ function computeTrack2CueState(
   const duration = TRACKS.track2.durationSec;
   const t = Math.max(0, Math.min(duration, time));
   const energy = clamp01(audioEnergy);
+  const sheetProgress = computeSheetProgress(t, page);
+  const { outgoingPageIndex, pageTurnOutProgress } = computePageTurnOut(t, page, reducedMotion);
 
   const isQuietPassage = t >= 66.26 && t <= 92.61;
   const isMaleVoiceSection = t >= 135.99;
@@ -177,8 +269,9 @@ function computeTrack2CueState(
   // "Dear anyone" matches Dear-Anyone.jpg framing and lighting around 132.40–135.40s.
   const coverAlignBlend = pulse(132.0, 133.1, 134.5, 135.6, t);
 
-  // Glass turtle reveals smoothly at "How'd that little glass turtle" (155.80–159.0s) and stays through EOF.
-  const turtleVisibility = t < 155.8 ? 0 : t >= 159.0 ? 1 : smoothstep(155.8, 159.0, t);
+  // Teeny Turtle & Keepsake Card reveals (strictly 0 on Track 1 & early Track 2).
+  const turtleVisibility = t < 155.8 ? 0 : t >= 159.2 ? 1 : smoothstep(155.8, 159.2, t);
+  const turtleCardVisibility = t < 156.4 ? 0 : t >= 160.8 ? 1 : smoothstep(156.4, 160.8, t);
 
   // Twin-flame warmth ("My Isis, my other flame") peaks around 207.5–212.5s.
   const twinFlameWarmth = pulse(202.06, 207.5, 212.5, 216.2, t);
@@ -191,6 +284,36 @@ function computeTrack2CueState(
     turtleVisibility <= 0
       ? 0
       : clamp01(turtleVisibility * (0.34 + twinFlameWarmth * 0.52 + (isSpokenOutro ? 0.14 : 0)));
+
+  // Turtle lift choreography: gentle arrival descent & clearance arc during turning pages.
+  const arrivalLift =
+    turtleVisibility > 0 && turtleVisibility < 1 ? (1 - turtleVisibility) * 0.55 : 0;
+  const turnLift =
+    page.pageIndex > 0 && turtleVisibility > 0.1 && pageTurnOutProgress < 0.998
+      ? Math.sin(pageTurnOutProgress * Math.PI) * 0.85
+      : 0;
+  const turtleLift = reducedMotion ? 0 : clamp01(Math.max(arrivalLift, turnLift));
+
+  // Calm resting pose offset choreography across Track 2.
+  let turtlePosOffset: TurtlePosOffset;
+  if (reducedMotion || turtleVisibility <= 0) {
+    turtlePosOffset = { du: 0, dv: 0, rotZ: 0 };
+  } else if (isSpokenOutro) {
+    const settle = smoothstep(243.95, 248.0, t);
+    const prevDu = Math.sin((243.95 - 155.8) * 0.14) * 0.015;
+    const prevRotZ = Math.sin((243.95 - 155.8) * 0.11) * 0.03;
+    turtlePosOffset = {
+      du: lerp(prevDu, 0.0, settle),
+      dv: lerp(0.012, 0.018, settle),
+      rotZ: lerp(prevRotZ, -0.06, settle),
+    };
+  } else {
+    turtlePosOffset = {
+      du: Math.sin((t - 155.8) * 0.14) * 0.015,
+      dv: 0.012,
+      rotZ: Math.sin((t - 155.8) * 0.11) * 0.03,
+    };
+  }
 
   // Cool petrol opening (0–38.45s) softens into warmth after 135.99s.
   const ambientCoolness = clamp01(
@@ -208,40 +331,71 @@ function computeTrack2CueState(
           (reducedMotion || isSpokenOutro ? 0 : energy * 0.04)
       );
 
-  // Strict stillness during quiet passage (66.26–92.61s) and clean cool-down before "I love you, too." (271.43s).
+  // Strictly monotonic per-sheet burn physics across Track 2.
   let burnAmount = 0;
   let edgeBurnAmount = 0;
   let emberIntensity = 0;
   let smokeIntensity = 0;
 
-  if (!isQuietPassage) {
-    burnAmount =
-      pulse(105.7, 118.0, 128.0, 132.1, t) * 0.24 +
-      pulse(189.4, 205.0, 214.0, 220.0, t) * 0.22;
-
-    if (t < 66.26) {
-      edgeBurnAmount = lerp(0.04, 0.16, smoothstep(10, 62, t));
-    } else if (t > 92.61 && t < 243.95) {
-      edgeBurnAmount = lerp(0.08, 0.28, smoothstep(93, 185, t));
-    } else if (t >= 243.95) {
-      edgeBurnAmount = lerp(0.24, 0.12, smoothstep(243.95, 271.0, t));
-    }
-
-    // Ember strictly dies to 0 by 269.5s (well before "I love you, too." at 271.43s).
-    const rawEmber =
-      t >= 269.5
-        ? 0
-        : pulse(110.0, 120.0, 128.5, 132.1, t) * 0.18 +
-          pulse(198.0, 206.0, 213.5, 220.0, t) * 0.36 +
-          pulse(220.0, 232.0, 260.0, 269.5, t) * 0.08 * (1 - smoothstep(265.0, 269.5, t));
-
-    emberIntensity = reducedMotion ? 0 : clamp01(rawEmber);
-
-    // Zero smoke during quiet passage, spoken "Nicole." outro, and after 269.5s.
-    const rawSmoke =
-      isSpokenOutro || t >= 269.5 ? 0 : pulse(203.0, 207.5, 212.5, 217.5, t) * 0.24;
-    smokeIntensity = reducedMotion ? 0 : clamp01(rawSmoke);
+  if (isQuietPassage) {
+    // Darkest quiet passage (66.26–92.61s): absolute stillness.
+    burnAmount = 0;
+    edgeBurnAmount = 0;
+    emberIntensity = 0;
+    smokeIntensity = 0;
+  } else if (t < 66.26) {
+    burnAmount = 0;
+    edgeBurnAmount = lerp(0.03, 0.14, smoothstep(10, 62, t));
+    emberIntensity = 0;
+    smokeIntensity = 0;
+  } else if (t < 105.7) {
+    burnAmount = 0;
+    edgeBurnAmount = lerp(0.06, 0.12, smoothstep(92.61, 105.7, t));
+    emberIntensity = 0;
+    smokeIntensity = 0;
+  } else if (t < 132.4) {
+    // Chorus 2: strictly monotonic gentle corner warmth per sheet.
+    burnAmount = 0.04 + sheetProgress * 0.16;
+    edgeBurnAmount = lerp(0.12, 0.22, smoothstep(105.7, 132.4, t));
+    emberIntensity = reducedMotion ? 0 : lerp(0.16, 0.28, sheetProgress);
+    smokeIntensity = reducedMotion ? 0 : lerp(0.1, 0.18, sheetProgress);
+  } else if (t < 135.4) {
+    // "Dear anyone" cover alignment sheet.
+    burnAmount = 0;
+    edgeBurnAmount = 0.12;
+    emberIntensity = 0;
+    smokeIntensity = 0;
+  } else if (t < 189.4) {
+    burnAmount = 0;
+    edgeBurnAmount = lerp(0.12, 0.26, smoothstep(135.4, 189.4, t));
+    emberIntensity = 0;
+    smokeIntensity = 0;
+  } else if (t < 216.2) {
+    // Twin-flame warmth: strictly monotonic gentle corner burn per sheet.
+    burnAmount = sheetProgress * 0.22;
+    edgeBurnAmount = lerp(0.26, 0.3, smoothstep(189.4, 216.2, t));
+    emberIntensity = reducedMotion ? 0 : lerp(0.24, 0.42, sheetProgress);
+    smokeIntensity = reducedMotion ? 0 : lerp(0.16, 0.26, sheetProgress);
+  } else if (t < 243.95) {
+    burnAmount = 0;
+    edgeBurnAmount = lerp(0.28, 0.2, smoothstep(216.2, 243.95, t));
+    emberIntensity = reducedMotion ? 0 : 0.08 * (1 - smoothstep(216.2, 243.95, t));
+    smokeIntensity = 0;
+  } else {
+    // Spoken "Nicole." outro & closing: ember strictly 0 well before 269.5s / "I love you, too." (271.43s).
+    burnAmount = 0;
+    edgeBurnAmount = lerp(0.2, 0.1, smoothstep(243.95, 271.0, t));
+    emberIntensity = 0;
+    smokeIntensity = 0;
   }
+
+  const dustIntensity = reducedMotion
+    ? 0
+    : isQuietPassage || isFinalSilence
+      ? 0.28
+      : t >= 189.4 && t < 216.2
+        ? 1.0
+        : 0.85;
 
   const audioReactivityScale =
     reducedMotion || isSpokenOutro || isFinalSilence
@@ -301,10 +455,12 @@ function computeTrack2CueState(
     trackId: 'track2',
     time: t,
     pageIndex: page.pageIndex,
+    outgoingPageIndex,
+    pageTurnOutProgress,
     burnAmount: clamp01(burnAmount),
     edgeBurnAmount: clamp01(edgeBurnAmount),
-    emberIntensity,
-    smokeIntensity,
+    emberIntensity: clamp01(emberIntensity),
+    smokeIntensity: clamp01(smokeIntensity),
     lightShaftAngle,
     lightShaftWarmth,
     ambientCoolness,
@@ -312,15 +468,19 @@ function computeTrack2CueState(
     embossOpeningAmount: 0,
     coverAlignBlend: clamp01(coverAlignBlend),
     turtleVisibility: clamp01(turtleVisibility),
+    turtleLift,
+    turtlePosOffset,
+    turtleCardVisibility: clamp01(turtleCardVisibility),
     turtleGlow: clamp01(turtleGlow),
     twinFlameWarmth: clamp01(twinFlameWarmth),
     splitScreenLineAlpha: clamp01(splitScreenLineAlpha),
+    dustIntensity,
     audioReactivityScale,
     cameraTarget,
     hesitateCallActive: false,
     spacebarGapActive,
     isMaleVoiceSection,
-    pageTurnProgress: computePageTurnProgress(t, page),
+    pageTurnProgress: 0,
     teardropAlpha: 0,
     isFinalSilence,
     isQuietPassage,

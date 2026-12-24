@@ -18,7 +18,10 @@ uniform float uLightShaftWarmth;
 uniform float uAmbientCoolness;
 uniform float uCoverAlignBlend;
 uniform float uTurnProgress;
+uniform float uIncomingTurnShadow;
 uniform float uEmberIntensity;
+uniform float uTime;
+uniform float uHdrPipeline;
 uniform vec2 uLightDir;
 
 varying vec2 vUv;
@@ -62,7 +65,8 @@ void main() {
 
   vec2 beamOrigin = vec2(0.54, 0.56);
   float perpDist = dot(uv - beamOrigin, beamPerp);
-  float dapple = fbm4(uv * 6.5 + vec2(1.9, 4.3)) * 0.12 - 0.06;
+  float foliageSway = uTime * 0.055;
+  float dapple = fbm4(uv * 6.5 + vec2(1.9 + foliageSway, 4.3 - foliageSway * 0.65)) * 0.14 - 0.07;
   float shaftMask = 1.0 - smoothstep(0.14, 0.38, abs(perpDist + dapple));
 
   vec3 ambientCol = mix(vec3(0.16, 0.21, 0.21), vec3(0.10, 0.19, 0.22), clamp(0.62 + uAmbientCoolness * 0.38, 0.0, 1.0));
@@ -98,18 +102,21 @@ void main() {
     }
   }
 
-  // Sweep shadow during page-turn / cover lift so lower page emerges gracefully
+  // Sweep shadow during page-turn / outgoing curl so lower page emerges gracefully
   float turnShadow = 1.0;
-  if (uTurnProgress > 0.001 && uTurnProgress < 0.999) {
-    float frontX = mix(1.08, -0.08, uTurnProgress);
+  float sweep = max(uTurnProgress, uIncomingTurnShadow);
+  if (sweep > 0.001 && sweep < 0.999) {
+    float frontX = mix(1.08, -0.08, sweep);
     float distFromFront = uv.x - frontX;
-    turnShadow = mix(0.28, 1.0, smoothstep(-0.08, 0.24, distFromFront));
+    turnShadow = mix(0.28, 1.0, smoothstep(-0.08, 0.26, distFromFront));
   }
 
   vec3 col = albedo * lighting * rimCastShadow * turnShadow;
 
   gl_FragColor = vec4(col, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
+  if (uHdrPipeline < 0.5) {
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
 }
 `;

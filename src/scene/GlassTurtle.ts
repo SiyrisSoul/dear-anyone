@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { QualityTier } from '../types';
 import { getPageSurfacePointAndNormal } from './JournalGeometry';
 
-const LOW_TIER_GLASS_VERT = /* glsl */ `
+const LOW_TIER_BODY_VERT = /* glsl */ `
 varying vec3 vNormal;
 varying vec3 vViewDir;
 
@@ -14,7 +14,7 @@ void main() {
 }
 `;
 
-const LOW_TIER_GLASS_FRAG = /* glsl */ `
+const LOW_TIER_BODY_FRAG = /* glsl */ `
 uniform float uGlow;
 uniform float uOpacity;
 varying vec3 vNormal;
@@ -23,283 +23,830 @@ varying vec3 vViewDir;
 void main() {
   vec3 N = normalize(vNormal);
   vec3 V = normalize(vViewDir);
-  vec3 L = normalize(vec3(0.68, 0.56, 0.48));
+  vec3 L = normalize(vec3(0.66, 0.52, 0.54));
   vec3 H = normalize(L + V);
 
-  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.4);
-  float spec = pow(max(dot(N, H), 0.0), 48.0);
+  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.3);
+  float spec = pow(max(dot(N, H), 0.0), 64.0);
   float ndl = max(dot(N, L), 0.0);
 
-  vec3 deepTurq = vec3(0.05, 0.42, 0.48);
-  vec3 brightAqua = vec3(0.16, 0.80, 0.85);
-  vec3 amberRim = vec3(1.0, 0.82, 0.46);
+  vec3 deepEmerald = vec3(0.05, 0.44, 0.08);
+  vec3 brightLime = vec3(0.16, 0.88, 0.19);
+  vec3 warmSpec = vec3(1.0, 0.94, 0.82);
 
-  vec3 col = mix(deepTurq, brightAqua, fresnel * 0.78 + ndl * 0.25);
-  col += amberRim * (fresnel * 0.52 + spec * 1.15);
-  col += vec3(0.08, 0.46, 0.50) * uGlow * 0.45;
+  vec3 col = mix(deepEmerald, brightLime, 0.34 + ndl * 0.46 + fresnel * 0.38);
+  col += warmSpec * spec * 1.15;
+  col += vec3(0.06, 0.46, 0.09) * (uGlow * 0.48 + fresnel * 0.25);
 
-  float alpha = clamp((0.68 + fresnel * 0.30) * uOpacity, 0.0, 0.98);
+  float alpha = clamp((0.86 + fresnel * 0.14) * uOpacity, 0.0, 1.0);
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
 
-/**
- * Helper to sculpt a tapered curved teardrop flipper in XY plane with subtle thickness.
- */
-function createFlipperGeometry(
-  length: number,
-  maxWidth: number,
-  curveAmount: number,
-  thickness: number,
-): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, -maxWidth * 0.14);
-  shape.bezierCurveTo(
-    length * 0.22,
-    maxWidth * 0.78,
-    length * 0.74,
-    maxWidth * 0.72 + curveAmount * 0.65,
-    length * 0.96,
-    maxWidth * 0.14 + curveAmount * 0.95,
-  );
-  shape.bezierCurveTo(
-    length * 1.05,
-    -maxWidth * 0.10 + curveAmount * 1.05,
-    length * 0.78,
-    -maxWidth * 0.48 + curveAmount * 0.45,
-    length * 0.24,
-    -maxWidth * 0.46,
-  );
-  shape.quadraticCurveTo(length * 0.08, -maxWidth * 0.40, 0, -maxWidth * 0.14);
+const LOW_TIER_SHELL_VERT = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vViewDir;
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: true,
-    bevelThickness: thickness * 0.65,
-    bevelSize: thickness * 0.45,
-    bevelSegments: 4,
-    curveSegments: 18,
-  });
-  // Center Z depth cleanly
-  geo.translate(0, 0, -thickness * 0.5);
+void main() {
+  vUv = uv;
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vNormal = normalize(mat3(modelMatrix) * normal);
+  vViewDir = normalize(cameraPosition - worldPos.xyz);
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+const LOW_TIER_SHELL_FRAG = /* glsl */ `
+uniform sampler2D uMap;
+uniform float uGlow;
+uniform float uOpacity;
+varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+
+void main() {
+  vec4 texel = texture2D(uMap, vUv);
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(vViewDir);
+  vec3 L = normalize(vec3(0.66, 0.52, 0.54));
+  vec3 H = normalize(L + V);
+
+  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.5);
+  float spec = pow(max(dot(N, H), 0.0), 72.0);
+  float ndl = max(dot(N, L), 0.0);
+
+  float isGreen = clamp((texel.g - max(texel.r, texel.b)) * 2.2, 0.0, 1.0);
+  vec3 lit = texel.rgb * (0.46 + 0.62 * ndl);
+  lit += vec3(0.08, 0.52, 0.10) * isGreen * (uGlow * 0.55 + fresnel * 0.24);
+  lit += vec3(1.0, 0.96, 0.88) * spec * 1.1;
+
+  gl_FragColor = vec4(lit, clamp(uOpacity, 0.0, 1.0));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+function hash2D(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+/**
+ * Draws a softly wobbled hand-painted polyline between two canvas points so
+ * painted carapace seams match the organic lacquer brushwork of the real toy.
+ */
+function traceOrganicSegment(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  seed: number,
+  wobbleAmp = 3.2,
+  moveToFirst = true,
+): void {
+  const steps = 14;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const envelope = Math.sin(t * Math.PI);
+    const wave =
+      (Math.sin(t * 9.5 + seed * 3.1) * 0.6 + Math.cos(t * 17.0 - seed * 5.7) * 0.4) *
+      wobbleAmp *
+      envelope;
+    const px = x0 + dx * t + nx * wave;
+    const py = y0 + dy * t + ny * wave;
+    if (i === 0 && moveToFirst) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  }
+}
+
+interface ShellTextureSet {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+  emissive: THREE.CanvasTexture;
+}
+
+/**
+ * Generates exact 1:1 1024x1024 polar-mapped carapace textures matching CB6A29D8,
+ * 000A2C94, and 4A8E517C:
+ *   1. Central rounded pentagon plate at dome apex
+ *   2. Wide front collar plate facing the head (+X / right of canvas)
+ *   3. Two lateral side plates
+ *   4. Two rear wedge plates split along the center spine seam (-X / left of canvas)
+ * Separated by thick hand-painted charcoal-black grooves and framed by a thick
+ * glossy black equator band.
+ */
+function createShellTextures(): ShellTextureSet {
+  const size = 1024;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const rimR = 468; // maps to polar UV edge r=0.457
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const emissiveCanvas = document.createElement('canvas');
+  emissiveCanvas.width = size;
+  emissiveCanvas.height = size;
+  const eCtx = emissiveCanvas.getContext('2d')!;
+
+  // Helper converting normalized dome polar coords (nx=+front, ny=+left) -> canvas px
+  const pt = (nx: number, ny: number): [number, number] => [cx + nx * rimR, cy - ny * rimR];
+
+  // Base fill: deep glossy charcoal-black lacquer covering rim and seams cleanly
+  aCtx.fillStyle = '#111512';
+  aCtx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = '#626262';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Black painted enamel: satin-gloss (~0.18 -> 46/255)
+  rCtx.fillStyle = 'rgb(46,46,46)';
+  rCtx.fillRect(0, 0, size, size);
+
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  // Fill green plate interior circle inside thick equator band
+  const innerRimR = rimR * 0.805;
+
+  // Base rich vivid emerald-lime gradient mimicking translucent green resin dome
+  const greenGrad = aCtx.createRadialGradient(cx + 28, cy - 16, 20, cx, cy, innerRimR * 1.06);
+  greenGrad.addColorStop(0.0, '#27f036');
+  greenGrad.addColorStop(0.42, '#16da26');
+  greenGrad.addColorStop(0.78, '#10be21');
+  greenGrad.addColorStop(1.0, '#0a9619');
+
+  const drawInnerRimPath = (ctx: CanvasRenderingContext2D, rScale = 1.0) => {
+    ctx.beginPath();
+    const segs = 96;
+    for (let i = 0; i <= segs; i++) {
+      const th = (i / segs) * Math.PI * 2;
+      const wobble = 1.0 + Math.sin(th * 6.0 + 0.4) * 0.012 + Math.cos(th * 11.0 - 0.7) * 0.008;
+      // Slightly wider front-back oval softness matching real painted band
+      const rad = innerRimR * rScale * wobble;
+      const px = cx + Math.cos(th) * rad;
+      const py = cy + Math.sin(th) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  };
+
+  // Paint green plate base on albedo, emissive, bump, roughness
+  aCtx.save();
+  drawInnerRimPath(aCtx, 1.0);
+  aCtx.fillStyle = greenGrad;
+  aCtx.fill();
+
+  // Subtle organic internal resin clouding & micro air-bubble mottling inside green plates
+  aCtx.clip();
+  for (let i = 0; i < 65; i++) {
+    const angle = hash2D(i, 1.7) * Math.PI * 2;
+    const dist = Math.sqrt(hash2D(i, 4.3)) * innerRimR * 0.92;
+    const bx = cx + Math.cos(angle) * dist;
+    const by = cy + Math.sin(angle) * dist;
+    const br = 24 + hash2D(i, 9.1) * 72;
+    const g = aCtx.createRadialGradient(bx, by, 2, bx, by, br);
+    const bright = i % 2 === 0;
+    g.addColorStop(0, bright ? 'rgba(92, 255, 86, 0.14)' : 'rgba(6, 118, 22, 0.15)');
+    g.addColorStop(1, 'rgba(20, 210, 38, 0)');
+    aCtx.fillStyle = g;
+    aCtx.beginPath();
+    aCtx.arc(bx, by, br, 0, Math.PI * 2);
+    aCtx.fill();
+  }
+  aCtx.restore();
+
+  // Emissive green base (strictly green plates glow, black lines stay deep crisp black)
+  drawInnerRimPath(eCtx, 1.0);
+  const eGrad = eCtx.createRadialGradient(cx + 22, cy - 10, 12, cx, cy, innerRimR);
+  eGrad.addColorStop(0.0, '#1aa824');
+  eGrad.addColorStop(0.75, '#0e8518');
+  eGrad.addColorStop(1.0, '#096312');
+  eCtx.fillStyle = eGrad;
+  eCtx.fill();
+
+  // Glossy ~0.07 roughness on emerald green plates (18/255)
+  drawInnerRimPath(rCtx, 1.0);
+  rCtx.fillStyle = 'rgb(18,18,18)';
+  rCtx.fill();
+
+  // Bump map: plates gently pillowed upward (+bright), seams recessed subtly (-dark), outer rim lip slightly proud
+  drawInnerRimPath(bCtx, 1.0);
+  bCtx.fillStyle = '#c4c4c4';
+  bCtx.fill();
+
+  // Exact 6-plate vertices matching CB6A29D8 & 000A2C94
+  const vFrontL = pt(0.35, 0.25);
+  const vFrontR = pt(0.35, -0.25);
+  const vBackR = pt(-0.08, -0.35);
+  const vRear = pt(-0.37, 0.0);
+  const vBackL = pt(-0.08, 0.35);
+
+  // Radial seam endpoints anchored cleanly into the outer thick black band
+  const rFrontL = pt(0.62, 0.60);
+  const rFrontR = pt(0.62, -0.60);
+  const rBackL = pt(-0.29, 0.81);
+  const rBackR = pt(-0.29, -0.81);
+  const rRear = pt(-0.88, 0.0);
+
+  const paintSeamsOnContext = (
+    ctx: CanvasRenderingContext2D,
+    color: string,
+    lineWidth: number,
+  ) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Central rounded pentagon plate seam
+    ctx.beginPath();
+    traceOrganicSegment(ctx, vFrontL[0], vFrontL[1], vFrontR[0], vFrontR[1], 1.1, 3.8, true);
+    traceOrganicSegment(ctx, vFrontR[0], vFrontR[1], vBackR[0], vBackR[1], 2.3, 3.4, false);
+    traceOrganicSegment(ctx, vBackR[0], vBackR[1], vRear[0], vRear[1], 3.7, 3.2, false);
+    traceOrganicSegment(ctx, vRear[0], vRear[1], vBackL[0], vBackL[1], 4.9, 3.2, false);
+    traceOrganicSegment(ctx, vBackL[0], vBackL[1], vFrontL[0], vFrontL[1], 6.2, 3.4, false);
+    ctx.closePath();
+    ctx.stroke();
+
+    // 5 outward dividing seams creating front collar + 2 lateral side + 2 rear wedge plates
+    const rays: Array<[[number, number], [number, number], number]> = [
+      [vFrontL, rFrontL, 7.1],
+      [vFrontR, rFrontR, 8.4],
+      [vBackL, rBackL, 9.6],
+      [vBackR, rBackR, 10.8],
+      [vRear, rRear, 12.2],
+    ];
+    for (const [p0, p1, seed] of rays) {
+      ctx.beginPath();
+      traceOrganicSegment(ctx, p0[0], p0[1], p1[0], p1[1], seed, 3.0, true);
+      ctx.stroke();
+    }
+
+    // Thick outer glossy black equator band ring
+    drawInnerRimPath(ctx, 1.015);
+    ctx.lineWidth = 18;
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  // Soft darker emerald inner meniscus bleed right beside each black groove
+  paintSeamsOnContext(aCtx, 'rgba(6, 52, 12, 0.55)', 68);
+  // Crisp thick hand-painted charcoal-black grooves (#111512)
+  paintSeamsOnContext(aCtx, '#111512', 46);
+  // Tiny subtle gloss-edge brush texture inside black paint
+  paintSeamsOnContext(aCtx, '#171b18', 22);
+
+  // Subtle black outer rim darkening
+  aCtx.save();
+  drawInnerRimPath(aCtx, 1.12);
+  aCtx.strokeStyle = '#0e120f';
+  aCtx.lineWidth = 112;
+  aCtx.stroke();
+  aCtx.restore();
+
+  // Slightly raised lacquered outer rim ridge & gently recessed black groove seams on bump map
+  paintSeamsOnContext(bCtx, '#7d7d7d', 62);
+  paintSeamsOnContext(bCtx, '#3f3f3f', 42);
+  bCtx.save();
+  drawInnerRimPath(bCtx, 1.09);
+  bCtx.strokeStyle = '#a8a8a8';
+  bCtx.lineWidth = 76;
+  bCtx.stroke();
+  bCtx.restore();
+
+  // Roughness: black grooves satin-gloss (46/255 = 0.18), plates wet-gloss (18/255 = 0.07)
+  paintSeamsOnContext(rCtx, 'rgb(48,48,48)', 50);
+
+  // Emissive: strictly kill glow on all black seams & outer rim border
+  paintSeamsOnContext(eCtx, '#000000', 54);
+
+  // Extra subtle hand-painted glossy flecks along the black enamel grooves (matches real photo macro!)
+  for (let i = 0; i < 120; i++) {
+    const th = hash2D(i, 15.2) * Math.PI * 2;
+    const rad = innerRimR * (0.98 + hash2D(i, 21.8) * 0.16);
+    const sx = cx + Math.cos(th) * rad;
+    const sy = cy + Math.sin(th) * rad;
+    aCtx.fillStyle = `rgba(38, 44, 40, ${0.14 + hash2D(i, 3.3) * 0.18})`;
+    aCtx.beginPath();
+    aCtx.arc(sx, sy, 2.2 + hash2D(i, 5.1) * 3.5, 0, Math.PI * 2);
+    aCtx.fill();
+  }
+
+  const configure = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    albedo: configure(albedoCanvas, true),
+    bump: configure(bumpCanvas, false),
+    roughness: configure(roughCanvas, false),
+    emissive: configure(emissiveCanvas, true),
+  };
+}
+
+/**
+ * Sculpts the oversized low-slung round bulbous head with a softly flattened chin
+ * resting flush on z=0.0 and a cute recessed oval mouth dimple low on the front snout.
+ */
+function createHeadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.162, 48, 36);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  // Transform into turtle local coords (center z=0.146, +X forward, +Z up)
+  const cx = 0.146;
+  const cz = 0.146;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i) * 0.96; // slightly oblate front-to-back
+    let y = pos.getY(i) * 1.03; // generously wide chubby cheeks matching CB6A29D8
+    let z = pos.getZ(i) * 0.92;
+
+    // Slight gentle snout puff forward-low
+    if (x > 0 && z < 0.02) {
+      x *= 1.045;
+    }
+
+    // Slight soft flattening along the lower chin so it rests flush on z=0.0 like E13B6BE3
+    const worldZ = z + cz;
+    let clampedZ = worldZ;
+    if (worldZ < 0.032) {
+      const t = THREE.MathUtils.clamp((0.032 - worldZ) / 0.036, 0, 1);
+      clampedZ = THREE.MathUtils.lerp(worldZ, 0.002, t * 0.88);
+    }
+    clampedZ = Math.max(0.001, clampedZ);
+
+    // Subtle cute recessed oval mouth dimple low on the front snout (matches C9EEA8FC)
+    const wx = x + cx;
+    const wy = y;
+    const wz = clampedZ;
+    if (wx > 0.235) {
+      const dy = wy / 0.024;
+      const dz = (wz - 0.044) / 0.015;
+      const d2 = dy * dy + dz * dz;
+      if (d2 < 1.0) {
+        const indent = Math.pow(1.0 - d2, 1.8) * 0.019;
+        x -= indent;
+      }
+    }
+
+    pos.setXYZ(i, x + cx, y, clampedZ);
+  }
+
   geo.computeVertexNormals();
   return geo;
 }
 
+/**
+ * Sculpts the high-domed round-oval carapace dome with polar theta/phi UV layout
+ * so all 6 painted plates and the thick black equator band wrap with zero distortion.
+ */
+function createShellDomeGeometry(): THREE.BufferGeometry {
+  const rx = 0.168;
+  const ry = 0.154;
+  const rz = 0.146;
+  const phiMax = Math.PI * 0.56;
+  const geo = new THREE.SphereGeometry(1, 56, 32, 0, Math.PI * 2, 0, phiMax);
+  // Rotate so pole (apex) faces +Z instead of +Y
+  geo.rotateX(Math.PI * 0.5);
+
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+
+  const cx = -0.092;
+  const baseZ = 0.072;
+
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i);
+    const ny = pos.getY(i);
+    const nz = THREE.MathUtils.clamp(pos.getZ(i), -1, 1);
+
+    // Exact spherical polar UV mapping for distortion-free 6-plate layout
+    const phi = Math.acos(nz);
+    const rUv = (phi / phiMax) * 0.457;
+    const angle = Math.atan2(ny, nx);
+    uv.setXY(i, 0.5 + Math.cos(angle) * rUv, 0.5 + Math.sin(angle) * rUv);
+
+    // Slight gentle organic saddle curve matching side profile E13B6BE3
+    const domeZ = nz * rz + 0.012 * (1.0 - nx * nx);
+    const rimFlare = 1.0 + Math.pow(phi / phiMax, 3.0) * 0.04;
+    pos.setXYZ(i, cx + nx * rx * rimFlare, ny * ry * rimFlare, Math.max(0.036, baseZ + domeZ));
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sculpts a chubby rounded stubby paw or plump rear bulb tail flattened cleanly
+ * flush onto z = 0.0 along its underside.
+ */
+function createRoundedPawGeometry(
+  lenX: number,
+  radY: number,
+  heightZ: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 24, 18);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i);
+    const ny = pos.getY(i);
+    const nz = pos.getZ(i);
+
+    // Slightly plumper toward the rounded outer tip
+    const tipBoost = nx > 0 ? 1.0 + Math.sin(nx * Math.PI * 0.5) * 0.06 : 1.0;
+    const x = nx * lenX;
+    const y = ny * radY * tipBoost;
+    let z = (nz * 0.5 + 0.5) * heightZ;
+    // Flatten underside nicely flush to paper plane z=0.0
+    if (nz < -0.15) {
+      const f = THREE.MathUtils.clamp((-0.15 - nz) / 0.85, 0, 1);
+      z = THREE.MathUtils.lerp(z, 0.001, f * 0.92);
+    }
+    pos.setXYZ(i, x, y, Math.max(0.001, z));
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 1:1 sculpted digital clone of the real translucent green Teeny Turtle charm
+ * matching references 000A2C94, E13B6BE3, CB6A29D8, C9EEA8FC, and 4A8E517C.
+ */
 export class GlassTurtle {
   public readonly group: THREE.Group;
   private readonly innerGroup: THREE.Group;
-  private readonly glassMat: THREE.MeshPhysicalMaterial | THREE.ShaderMaterial;
-  private readonly scuteMat: THREE.MeshStandardMaterial | null;
-  private readonly eyeMat: THREE.MeshStandardMaterial;
+  private readonly bodyMat: THREE.MeshPhysicalMaterial | THREE.ShaderMaterial;
+  private readonly shellMat: THREE.MeshPhysicalMaterial | THREE.ShaderMaterial;
+  private readonly rimBandMat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
+  private readonly eyeMat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
+  private readonly mouthMat: THREE.MeshStandardMaterial;
+  private readonly shellTextures: ShellTextureSet;
   private readonly disposables: Array<{ dispose: () => void }> = [];
+
+  private readonly scratchPos = new THREE.Vector3();
+  private readonly scratchNormal = new THREE.Vector3();
+  private readonly scratchUp = new THREE.Vector3(0, 0, 1);
+  private readonly scratchQuat = new THREE.Quaternion();
+
   private uvU = 0.56;
-  private uvV = 0.26;
-  private readonly baseScale = 0.92;
+  private uvV = 0.25;
+  private lastOffsetU = Number.NaN;
+  private lastOffsetV = Number.NaN;
+  private readonly baseScale = 1.0; // exact total charm length ~0.62 units
+  private readonly baseRotZ = 0.68; // oriented facing upper-right toward warm sunlight beam
   private readonly isPhysical: boolean;
 
   constructor(qualityTier: QualityTier) {
     this.group = new THREE.Group();
-    this.group.name = 'glass-turtle-anchor';
+    this.group.name = 'teeny-turtle-anchor';
     this.innerGroup = new THREE.Group();
-    this.innerGroup.name = 'glass-turtle-body';
+    this.innerGroup.name = 'teeny-turtle-body';
     this.group.add(this.innerGroup);
 
     this.isPhysical = qualityTier !== 'low';
+    this.shellTextures = createShellTextures();
+    this.disposables.push(
+      this.shellTextures.albedo,
+      this.shellTextures.bump,
+      this.shellTextures.roughness,
+      this.shellTextures.emissive,
+    );
 
     if (this.isPhysical) {
-      const physMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#22bcc8'),
-        emissive: new THREE.Color('#0c5e68'),
-        emissiveIntensity: 0.78,
-        roughness: 0.055,
-        metalness: 0.06,
-        transmission: 0.82,
-        ior: 1.54,
-        thickness: 0.38,
-        attenuationColor: new THREE.Color('#14a4b0'),
-        attenuationDistance: 0.42,
+      this.bodyMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#22dc28'),
+        emissive: new THREE.Color('#0c7816'),
+        emissiveIntensity: 0.62,
+        roughness: 0.06,
+        metalness: 0.02,
+        transmission: 0.68,
+        ior: 1.50,
+        thickness: 0.42,
+        attenuationColor: new THREE.Color('#12a41b'),
+        attenuationDistance: 0.34,
         clearcoat: 1.0,
         clearcoatRoughness: 0.035,
+        envMapIntensity: 2.25,
+        transparent: true,
+        opacity: 0.98,
+      });
+
+      this.shellMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#ffffff'),
+        map: this.shellTextures.albedo,
+        bumpMap: this.shellTextures.bump,
+        bumpScale: 0.011,
+        roughnessMap: this.shellTextures.roughness,
+        roughness: 1.0, // modulated by roughnessMap (0.07 plates / 0.18 black seams)
+        metalness: 0.02,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: this.shellTextures.emissive,
+        emissiveIntensity: 0.56,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
         envMapIntensity: 2.15,
         transparent: true,
-        opacity: 0.96,
+        opacity: 1.0,
       });
-      this.glassMat = physMat;
-      this.scuteMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#e2c179'),
-        emissive: new THREE.Color('#127d87'),
-        emissiveIntensity: 0.58,
-        roughness: 0.22,
-        metalness: 0.22,
+
+      this.rimBandMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#111512'),
+        roughness: 0.16,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.9,
         transparent: true,
-        opacity: 0.48,
+        opacity: 1.0,
       });
-      this.disposables.push(this.scuteMat);
+
+      this.eyeMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#050706'),
+        roughness: 0.05,
+        metalness: 0.08,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        envMapIntensity: 2.5,
+        transparent: true,
+        opacity: 1.0,
+      });
     } else {
-      this.glassMat = new THREE.ShaderMaterial({
-        vertexShader: LOW_TIER_GLASS_VERT,
-        fragmentShader: LOW_TIER_GLASS_FRAG,
+      this.bodyMat = new THREE.ShaderMaterial({
+        vertexShader: LOW_TIER_BODY_VERT,
+        fragmentShader: LOW_TIER_BODY_FRAG,
         transparent: true,
         uniforms: {
-          uGlow: { value: 0.2 },
+          uGlow: { value: 0.25 },
           uOpacity: { value: 0.0 },
         },
       });
-      this.scuteMat = null;
+
+      this.shellMat = new THREE.ShaderMaterial({
+        vertexShader: LOW_TIER_SHELL_VERT,
+        fragmentShader: LOW_TIER_SHELL_FRAG,
+        transparent: true,
+        uniforms: {
+          uMap: { value: this.shellTextures.albedo },
+          uGlow: { value: 0.25 },
+          uOpacity: { value: 0.0 },
+        },
+      });
+
+      this.rimBandMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#111512'),
+        roughness: 0.18,
+        metalness: 0.06,
+        transparent: true,
+        opacity: 1.0,
+      });
+
+      this.eyeMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#050706'),
+        roughness: 0.05,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 1.0,
+      });
     }
 
-    this.eyeMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#050d0f'),
-      roughness: 0.08,
-      metalness: 0.15,
+    this.mouthMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#0b5812'),
+      emissive: new THREE.Color('#06360a'),
+      emissiveIntensity: 0.25,
+      roughness: 0.28,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.92,
     });
-    this.disposables.push(this.glassMat, this.eyeMat);
 
-    // 1. Domed oval carapace shell with subtly beveled lower rim
-    const shellGeo = new THREE.SphereGeometry(0.24, 32, 22, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    shellGeo.scale(1.18, 0.92, 0.62);
-    shellGeo.rotateX(Math.PI * 0.5);
-    const shell = new THREE.Mesh(shellGeo, this.glassMat);
-    shell.position.set(0, 0, 0.025);
-    this.innerGroup.add(shell);
-    this.disposables.push(shellGeo);
+    this.disposables.push(
+      this.bodyMat,
+      this.shellMat,
+      this.rimBandMat,
+      this.eyeMat,
+      this.mouthMat,
+    );
 
-    // Beveled rim skirt grounding the carapace onto the paper
-    const rimGeo = new THREE.TorusGeometry(0.228, 0.030, 12, 36);
-    rimGeo.scale(1.18, 0.92, 0.64);
-    const rim = new THREE.Mesh(rimGeo, this.glassMat);
-    rim.position.set(0, 0, 0.024);
-    this.innerGroup.add(rim);
-    this.disposables.push(rimGeo);
-
-    // Solid slightly cupped glass belly plate underneath
-    const bellyGeo = new THREE.SphereGeometry(0.21, 20, 12);
-    bellyGeo.scale(1.16, 0.88, 0.16);
-    const belly = new THREE.Mesh(bellyGeo, this.glassMat);
-    belly.position.set(0, 0, 0.018);
-    this.innerGroup.add(belly);
-    this.disposables.push(bellyGeo);
-
-    // 2. Softly sculpted hexagonal scute ridge plates crowning the shell (catches gold highlights!)
-    if (this.scuteMat) {
-      const centerScuteGeo = new THREE.CylinderGeometry(0.068, 0.074, 0.016, 6);
-      centerScuteGeo.rotateX(Math.PI * 0.5);
-      this.disposables.push(centerScuteGeo);
-
-      const scutePositions: Array<[number, number, number, number]> = [
-        [0.0, 0.0, 0.172, 1.0],
-        [0.105, 0.0, 0.156, 0.84],
-        [-0.105, 0.0, 0.156, 0.84],
-        [0.045, 0.095, 0.148, 0.80],
-        [-0.045, 0.095, 0.148, 0.80],
-        [0.045, -0.095, 0.148, 0.80],
-        [-0.045, -0.095, 0.148, 0.80],
-      ];
-
-      for (const [sx, sy, sz, sc] of scutePositions) {
-        const scute = new THREE.Mesh(centerScuteGeo, this.scuteMat);
-        scute.position.set(sx, sy, sz);
-        scute.scale.set(sc, sc * 0.9, 1.0);
-        // Tilt slightly outward along dome normal
-        scute.rotation.x = -sy * 2.1;
-        scute.rotation.y = sx * 2.1;
-        this.innerGroup.add(scute);
-      }
-    }
-
-    // 3. Smooth rounded neck & upturned sea-turtle head facing +X (rotated toward upper-right light)
-    const neckGeo = new THREE.CylinderGeometry(0.052, 0.064, 0.11, 14);
-    neckGeo.rotateZ(-Math.PI * 0.5);
-    const neck = new THREE.Mesh(neckGeo, this.glassMat);
-    neck.position.set(0.275, 0.0, 0.068);
-    neck.rotation.y = -0.18;
-    this.innerGroup.add(neck);
-    this.disposables.push(neckGeo);
-
-    const headGeo = new THREE.SphereGeometry(0.078, 20, 16);
-    headGeo.scale(1.24, 0.88, 0.86);
-    const head = new THREE.Mesh(headGeo, this.glassMat);
-    head.position.set(0.355, 0.0, 0.098);
-    head.rotation.y = -0.22;
+    // 1. Oversized low-slung round bulbous head (snout reaches ~+0.305)
+    const headGeo = createHeadGeometry();
+    const head = new THREE.Mesh(headGeo, this.bodyMat);
+    head.name = 'turtle-head';
+    head.renderOrder = 2;
     this.innerGroup.add(head);
     this.disposables.push(headGeo);
 
-    // Tiny glossy obsidian eyes
-    const eyeGeo = new THREE.SphereGeometry(0.014, 10, 10);
+    // 2. Tiny recessed oval mouth dimple low on the front snout (matches C9EEA8FC)
+    const mouthGeo = new THREE.SphereGeometry(0.017, 16, 12);
+    mouthGeo.scale(0.55, 1.32, 0.72);
+    const mouth = new THREE.Mesh(mouthGeo, this.mouthMat);
+    mouth.position.set(0.249, 0.0, 0.044);
+    mouth.rotation.y = 0.26;
+    mouth.renderOrder = 3;
+    this.innerGroup.add(mouth);
+    this.disposables.push(mouthGeo);
+
+    // 3. Wide-set tiny glossy jet-black bead eyes on left/right lower-front cheeks
+    const eyeGeo = new THREE.SphereGeometry(0.022, 18, 16);
     this.disposables.push(eyeGeo);
     const eyeL = new THREE.Mesh(eyeGeo, this.eyeMat);
-    eyeL.position.set(0.398, 0.048, 0.112);
+    eyeL.position.set(0.224, 0.135, 0.126);
+    eyeL.scale.set(0.95, 0.85, 1.04);
+    eyeL.renderOrder = 4;
+
     const eyeR = new THREE.Mesh(eyeGeo, this.eyeMat);
-    eyeR.position.set(0.398, -0.048, 0.112);
+    eyeR.position.set(0.224, -0.135, 0.126);
+    eyeR.scale.set(0.95, 0.85, 1.04);
+    eyeR.renderOrder = 4;
     this.innerGroup.add(eyeL, eyeR);
 
-    // 4. Four gracefully swept curved teardrop flippers
-    const frontGeo = createFlipperGeometry(0.30, 0.125, -0.065, 0.024);
-    const rearGeo = createFlipperGeometry(0.18, 0.088, -0.032, 0.020);
-    this.disposables.push(frontGeo, rearGeo);
+    // 4. Thick short rounded neck smoothly bridging head into front collar of shell
+    const neckGeo = new THREE.SphereGeometry(0.114, 28, 20);
+    neckGeo.scale(1.06, 0.94, 0.66);
+    const neckPos = neckGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < neckPos.count; i++) {
+      const z = neckPos.getZ(i) + 0.068;
+      neckPos.setZ(i, Math.max(0.002, z));
+    }
+    neckGeo.computeVertexNormals();
+    const neck = new THREE.Mesh(neckGeo, this.bodyMat);
+    neck.position.set(0.046, 0.0, 0.0);
+    neck.renderOrder = 1;
+    this.innerGroup.add(neck);
+    this.disposables.push(neckGeo);
 
-    const flLeft = new THREE.Mesh(frontGeo, this.glassMat);
-    flLeft.position.set(0.11, 0.165, 0.022);
-    flLeft.rotation.set(-0.08, 0.05, 1.48);
-    this.innerGroup.add(flLeft);
+    // 5. Molded rounded lower green torso & flat underside belly resting on z=0.0
+    const bellyGeo = new THREE.SphereGeometry(1, 32, 18);
+    const bellyPos = bellyGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < bellyPos.count; i++) {
+      const nx = bellyPos.getX(i);
+      const ny = bellyPos.getY(i);
+      const nz = bellyPos.getZ(i);
+      const x = -0.092 + nx * 0.168;
+      const y = ny * 0.152;
+      let z = (nz * 0.5 + 0.5) * 0.118;
+      if (nz < 0.0) {
+        z = THREE.MathUtils.lerp(z, 0.001, Math.min(1, -nz * 1.4));
+      }
+      bellyPos.setXYZ(i, x, y, Math.max(0.001, z));
+    }
+    bellyGeo.computeVertexNormals();
+    const belly = new THREE.Mesh(bellyGeo, this.bodyMat);
+    belly.name = 'turtle-belly';
+    belly.renderOrder = 1;
+    this.innerGroup.add(belly);
+    this.disposables.push(bellyGeo);
 
-    const flRight = new THREE.Mesh(frontGeo, this.glassMat);
-    flRight.position.set(0.11, -0.165, 0.022);
-    flRight.scale.set(1, -1, 1);
-    flRight.rotation.set(0.08, 0.05, -1.48);
-    this.innerGroup.add(flRight);
+    // 6. High-domed round-oval painted carapace shell with exact 6 green plates
+    const shellGeo = createShellDomeGeometry();
+    const shell = new THREE.Mesh(shellGeo, this.shellMat);
+    shell.name = 'turtle-shell-dome';
+    shell.renderOrder = 3;
+    this.innerGroup.add(shell);
+    this.disposables.push(shellGeo);
 
-    const rrLeft = new THREE.Mesh(rearGeo, this.glassMat);
-    rrLeft.position.set(-0.18, 0.125, 0.018);
-    rrLeft.rotation.set(-0.04, 0.08, 2.38);
-    this.innerGroup.add(rrLeft);
+    // 7. Physical glossy charcoal-black equator rim lip framing the shell edge (E13B6BE3)
+    const rimGeo = new THREE.TorusGeometry(1.0, 0.088, 12, 52);
+    const rimPos = rimGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < rimPos.count; i++) {
+      const tx = rimPos.getX(i);
+      const ty = rimPos.getY(i);
+      const tz = rimPos.getZ(i);
+      const angle = Math.atan2(ty, tx);
+      // Gentle natural arch matching side-profile rim line in E13B6BE3
+      const archLift = 0.011 * Math.cos(angle * 2.0);
+      rimPos.setXYZ(
+        i,
+        -0.092 + tx * 0.171,
+        ty * 0.157,
+        Math.max(0.042, 0.056 + tz * 0.14 + archLift),
+      );
+    }
+    rimGeo.computeVertexNormals();
+    const rimBand = new THREE.Mesh(rimGeo, this.rimBandMat);
+    rimBand.name = 'turtle-shell-rim';
+    rimBand.renderOrder = 3;
+    this.innerGroup.add(rimBand);
+    this.disposables.push(rimGeo);
 
-    const rrRight = new THREE.Mesh(rearGeo, this.glassMat);
-    rrRight.position.set(-0.18, -0.125, 0.018);
-    rrRight.scale.set(1, -1, 1);
-    rrRight.rotation.set(0.04, 0.08, -2.38);
-    this.innerGroup.add(rrRight);
+    // 8. Four short chubby rounded stubby paws flush with z = 0.0 (CB6A29D8)
+    const frontPawGeo = createRoundedPawGeometry(0.072, 0.046, 0.068);
+    const rearPawGeo = createRoundedPawGeometry(0.058, 0.044, 0.062);
+    this.disposables.push(frontPawGeo, rearPawGeo);
 
-    // Tiny tapered tail
-    const tailGeo = new THREE.ConeGeometry(0.026, 0.085, 10);
-    tailGeo.rotateZ(Math.PI * 0.5);
-    const tail = new THREE.Mesh(tailGeo, this.glassMat);
-    tail.position.set(-0.29, 0.0, 0.020);
+    const flLeft = new THREE.Mesh(frontPawGeo, this.bodyMat);
+    flLeft.position.set(0.012, 0.156, 0.0);
+    flLeft.rotation.z = 1.18; // slightly forward-outward
+    flLeft.renderOrder = 2;
+
+    const flRight = new THREE.Mesh(frontPawGeo, this.bodyMat);
+    flRight.position.set(0.012, -0.156, 0.0);
+    flRight.rotation.z = -1.18;
+    flRight.renderOrder = 2;
+
+    const rrLeft = new THREE.Mesh(rearPawGeo, this.bodyMat);
+    rrLeft.position.set(-0.184, 0.136, 0.0);
+    rrLeft.rotation.z = 2.38; // chubby angled back-outward
+    rrLeft.renderOrder = 2;
+
+    const rrRight = new THREE.Mesh(rearPawGeo, this.bodyMat);
+    rrRight.position.set(-0.184, -0.136, 0.0);
+    rrRight.rotation.z = -2.38;
+    rrRight.renderOrder = 2;
+
+    this.innerGroup.add(flLeft, flRight, rrLeft, rrRight);
+
+    // 9. Plump rounded rear bulb tail centered at the back (reaches ~-0.312, total length ~0.62!)
+    const tailGeo = createRoundedPawGeometry(0.062, 0.052, 0.078);
+    const tail = new THREE.Mesh(tailGeo, this.bodyMat);
+    tail.name = 'turtle-tail';
+    tail.position.set(-0.252, 0.0, 0.0);
+    tail.rotation.z = Math.PI;
+    tail.renderOrder = 2;
     this.innerGroup.add(tail);
     this.disposables.push(tailGeo);
 
-    // Orient facing upper-right toward the amber sunlight shaft (matching kit photo)
-    this.innerGroup.rotation.z = 0.68;
-
-    this.seatOnPage();
+    this.innerGroup.rotation.z = this.baseRotZ;
+    this.seatOnPage(0, 0);
     this.group.visible = false;
   }
 
   public setUv(u: number, v: number): void {
     this.uvU = u;
     this.uvV = v;
-    this.seatOnPage();
+    this.lastOffsetU = Number.NaN;
+    this.lastOffsetV = Number.NaN;
+    this.seatOnPage(0, 0);
   }
 
   public getUv(): { u: number; v: number } {
     return { u: this.uvU, v: this.uvV };
   }
 
-  private seatOnPage(): void {
-    const pos = new THREE.Vector3();
-    const normal = new THREE.Vector3();
-    getPageSurfacePointAndNormal(this.uvU, this.uvV, pos, normal);
-    this.group.position.copy(pos);
+  private seatOnPage(du: number, dv: number): void {
+    const targetU = this.uvU + du;
+    const targetV = this.uvV + dv;
+    if (
+      Math.abs(targetU - this.lastOffsetU) < 1e-5 &&
+      Math.abs(targetV - this.lastOffsetV) < 1e-5
+    ) {
+      return;
+    }
+    this.lastOffsetU = targetU;
+    this.lastOffsetV = targetV;
 
-    const up = new THREE.Vector3(0, 0, 1);
-    const q = new THREE.Quaternion().setFromUnitVectors(up, normal);
-    this.group.quaternion.copy(q);
+    getPageSurfacePointAndNormal(targetU, targetV, this.scratchPos, this.scratchNormal);
+    this.group.position.copy(this.scratchPos);
+    this.scratchQuat.setFromUnitVectors(this.scratchUp, this.scratchNormal);
+    this.group.quaternion.copy(this.scratchQuat);
   }
 
-  public update(visibility: number, glowBoost: number, twinFlameWarmth: number): void {
+  public update(
+    visibility: number,
+    liftHeight: number,
+    glowBoost: number,
+    twinFlameWarmth: number,
+    posOffset?: { du: number; dv: number; rotZ: number },
+    timeSec?: number,
+  ): void {
     const vis = THREE.MathUtils.clamp(visibility, 0, 1);
     if (vis <= 0.002) {
       this.group.visible = false;
@@ -307,24 +854,57 @@ export class GlassTurtle {
     }
 
     this.group.visible = true;
-    // Gentle settle onto page fibers as it materializes (never jarring or bouncy)
-    const eased = vis * vis * (3 - 2 * vis);
-    const s = this.baseScale * (0.86 + 0.14 * eased);
-    this.innerGroup.scale.set(s, s, s);
-    this.innerGroup.position.z = (1.0 - eased) * 0.065;
+
+    const du = posOffset?.du ?? 0;
+    const dv = posOffset?.dv ?? 0;
+    const rotOffset = posOffset?.rotZ ?? 0;
+    this.seatOnPage(du, dv);
+
+    // Smooth non-bouncy settle on appearance
+    const easedVis = vis * vis * (3 - 2 * vis);
+    const scale = this.baseScale * (0.88 + 0.12 * easedVis);
+    this.innerGroup.scale.set(scale, scale, scale);
+
+    // Smooth physical lift along local +Z so turning pages slide cleanly beneath with ZERO clipping
+    const lift = THREE.MathUtils.clamp(liftHeight, 0, 1);
+    const arcTilt = Math.sin(lift * Math.PI) * 0.08;
+    const gentleBreath =
+      timeSec !== undefined && lift < 0.01 ? Math.sin(timeSec * 1.15) * 0.0025 : 0;
+
+    this.innerGroup.position.z = (1.0 - easedVis) * 0.06 + lift * 0.62 + gentleBreath;
+    this.innerGroup.rotation.set(
+      arcTilt * 0.65,
+      -arcTilt,
+      this.baseRotZ + rotOffset,
+    );
 
     if (this.isPhysical) {
-      const mat = this.glassMat as THREE.MeshPhysicalMaterial;
-      mat.opacity = eased;
-      mat.emissiveIntensity = 0.42 + glowBoost * 0.52 + twinFlameWarmth * 0.30;
-      if (this.scuteMat) {
-        this.scuteMat.opacity = 0.40 * eased;
-        this.scuteMat.emissiveIntensity = 0.30 + glowBoost * 0.45;
-      }
+      const bMat = this.bodyMat as THREE.MeshPhysicalMaterial;
+      const sMat = this.shellMat as THREE.MeshPhysicalMaterial;
+      const rMat = this.rimBandMat as THREE.MeshPhysicalMaterial;
+      const eMat = this.eyeMat as THREE.MeshPhysicalMaterial;
+
+      bMat.opacity = easedVis;
+      bMat.emissiveIntensity = 0.50 + glowBoost * 0.44 + twinFlameWarmth * 0.24;
+      sMat.opacity = easedVis;
+      sMat.emissiveIntensity = 0.44 + glowBoost * 0.42 + twinFlameWarmth * 0.22;
+      rMat.opacity = easedVis;
+      eMat.opacity = easedVis;
+      this.mouthMat.opacity = 0.92 * easedVis;
     } else {
-      const mat = this.glassMat as THREE.ShaderMaterial;
-      mat.uniforms.uOpacity.value = eased;
-      mat.uniforms.uGlow.value = glowBoost + twinFlameWarmth * 0.5;
+      const bMat = this.bodyMat as THREE.ShaderMaterial;
+      const sMat = this.shellMat as THREE.ShaderMaterial;
+      const rMat = this.rimBandMat as THREE.MeshStandardMaterial;
+      const eMat = this.eyeMat as THREE.MeshStandardMaterial;
+
+      const g = glowBoost + twinFlameWarmth * 0.45;
+      bMat.uniforms.uOpacity.value = easedVis;
+      bMat.uniforms.uGlow.value = g;
+      sMat.uniforms.uOpacity.value = easedVis;
+      sMat.uniforms.uGlow.value = g;
+      rMat.opacity = easedVis;
+      eMat.opacity = easedVis;
+      this.mouthMat.opacity = 0.92 * easedVis;
     }
   }
 

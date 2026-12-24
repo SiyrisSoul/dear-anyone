@@ -126,15 +126,65 @@ describe('CueDirector', () => {
     expect(finalSilence.emberIntensity).toBe(0);
     expect(finalSilence.smokeIntensity).toBe(0);
     expect(finalSilence.turtleVisibility).toBe(1);
+    expect(finalSilence.turtleCardVisibility).toBe(1);
+  });
+
+  it('keeps Track 1 bridge burn strictly monotonic across key samples', () => {
+    const bridgePage = makeDummyPage('track1', 9, 158.18, 184.99);
+    const b157 = computeCueState('track1', 157.0, bridgePage, 0.7, false);
+    const b158 = computeCueState('track1', 158.33, bridgePage, 0.7, false);
+    const b160 = computeCueState('track1', 160.2, bridgePage, 0.7, false);
+    const b164 = computeCueState('track1', 164.0, bridgePage, 0.7, false);
+    const b170 = computeCueState('track1', 170.0, bridgePage, 0.7, false);
+
+    expect(b157.burnAmount).toBeLessThan(b158.burnAmount);
+    expect(b158.burnAmount).toBeLessThan(b160.burnAmount);
+    expect(b160.burnAmount).toBeLessThan(b164.burnAmount);
+    expect(b164.burnAmount).toBeLessThan(b170.burnAmount);
+    expect(b158.burnAmount).toBeCloseTo(0.48, 3);
+    expect(b160.burnAmount).toBeCloseTo(0.58, 3);
+    expect(b164.burnAmount).toBeCloseTo(0.64, 3);
+    expect(b170.burnAmount).toBeCloseTo(0.68, 3);
+    expect(b170.emberIntensity).toBeGreaterThan(0.62);
+    expect(b170.smokeIntensity).toBeGreaterThanOrEqual(0.68);
+  });
+
+  it('keeps Track 2 page-turn-out and turtleLift choreographed cleanly', () => {
+    const page = makeDummyPage('track2', 12, 165.0, 180.0);
+
+    const midTurn = computeCueState('track2', page.displayStart_s + 0.55, page, 0.4, false);
+    expect(midTurn.outgoingPageIndex).toBe(11);
+    expect(midTurn.pageTurnOutProgress).toBeGreaterThan(0.3);
+    expect(midTurn.pageTurnOutProgress).toBeLessThan(0.7);
+    expect(midTurn.pageTurnProgress).toBe(0);
+    expect(midTurn.turtleLift).toBeGreaterThan(0.4);
+
+    const settled = computeCueState('track2', page.displayStart_s + 1.5, page, 0.4, false);
+    expect(settled.outgoingPageIndex).toBeNull();
+    expect(settled.pageTurnOutProgress).toBe(1);
+    expect(settled.turtleLift).toBe(0);
+    expect(settled.pageTurnProgress).toBe(0);
+  });
+
+  it('reveals turtleCardVisibility strictly after Track 2 turtle arrival with zero spoilers', () => {
+    const p1 = makeDummyPage('track1', 9, 158.18, 184.99);
+    const p2Early = makeDummyPage('track2', 2, 40, 60);
+    const p2Reveal = makeDummyPage('track2', 11, 155, 165);
+
+    expect(computeCueState('track1', 161, p1, 0.5, false).turtleCardVisibility).toBe(0);
+    expect(computeCueState('track2', 50, p2Early, 0.5, false).turtleCardVisibility).toBe(0);
+    expect(computeCueState('track2', 161, p2Reveal, 0.5, false).turtleCardVisibility).toBe(1);
   });
 
   it('respects reducedMotion while preserving story state', () => {
     const p1 = makeDummyPage('track1', 0, 0, 260.56);
     const p2 = makeDummyPage('track2', 0, 0, 285);
+    const p2Turn = makeDummyPage('track2', 12, 165.0, 180.0);
 
     const t1Bridge = computeCueState('track1', 159.4, p1, 0.9, true);
     expect(t1Bridge.smokeIntensity).toBe(0);
     expect(t1Bridge.emberIntensity).toBe(0);
+    expect(t1Bridge.dustIntensity).toBe(0);
     expect(t1Bridge.audioReactivityScale).toBe(0);
     expect(t1Bridge.cameraTarget).toEqual({ x: 0, y: 0, z: 3.25, rotZ: 0 });
     expect(t1Bridge.burnAmount).toBeGreaterThan(0.5);
@@ -146,6 +196,13 @@ describe('CueDirector', () => {
     expect(t2Cover.coverAlignBlend).toBeCloseTo(1, 3);
     expect(t2Cover.smokeIntensity).toBe(0);
     expect(t2Cover.emberIntensity).toBe(0);
+    expect(t2Cover.dustIntensity).toBe(0);
+
+    const t2Turn = computeCueState('track2', 165.55, p2Turn, 0.5, true);
+    expect(t2Turn.turtleLift).toBe(0);
+    expect(t2Turn.outgoingPageIndex).toBeNull();
+    expect(t2Turn.pageTurnOutProgress).toBe(1);
+    expect(t2Turn.turtlePosOffset).toEqual({ du: 0, dv: 0, rotZ: 0 });
 
     const t2Split = computeCueState('track2', 223.5, p2, 0.5, true);
     expect(t2Split.turtleVisibility).toBe(1);

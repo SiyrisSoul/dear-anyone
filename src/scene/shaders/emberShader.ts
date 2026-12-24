@@ -50,6 +50,8 @@ void main() {
 `;
 
 const EMBER_FRAGMENT_SHADER = /* glsl */ `
+uniform float uHdrPipeline;
+
 varying float vLife;
 varying float vHeat;
 
@@ -60,20 +62,23 @@ void main() {
   float r = length(c) * 2.0;
   if (r > 1.0) discard;
 
-  float glow = pow(1.0 - r, 2.1);
-  // Cool from bright amber-gold (#ffbe55) through deep orange (#ff5a10) to fading soot
-  vec3 hot = vec3(1.0, 0.78, 0.34);
-  vec3 warm = vec3(1.0, 0.36, 0.06);
-  vec3 soot = vec3(0.24, 0.11, 0.05);
-  vec3 col = mix(hot, warm, smoothstep(0.08, 0.48, vLife));
-  col = mix(col, soot, smoothstep(0.55, 0.95, vLife));
+  float glow = pow(1.0 - r, 2.0);
+  float core = exp(-r * r * 6.0);
+  // HDR linear incandescent sparks: cool from white-gold -> bright orange-gold -> deep ember -> soot
+  vec3 hot = mix(vec3(1.0, 0.80, 0.36), vec3(3.4, 1.85, 0.45), uHdrPipeline);
+  vec3 warm = mix(vec3(1.0, 0.38, 0.06), vec3(2.8, 0.72, 0.06), uHdrPipeline);
+  vec3 soot = vec3(0.22, 0.08, 0.03);
+  vec3 col = mix(hot, warm, smoothstep(0.08, 0.50, vLife));
+  col = mix(col, soot, smoothstep(0.56, 0.95, vLife));
 
-  gl_FragColor = vec4(col * (1.2 + glow * 0.9), glow * vHeat * 0.92);
+  float intensity = mix(1.25 + core * 0.85, 1.15 + core * 1.1, uHdrPipeline);
+  gl_FragColor = vec4(col * intensity, (glow * 0.85 + core * 0.35) * vHeat * 0.95);
 }
 `;
 
 export interface EmberSystem {
   points: THREE.Points;
+  setHdrPipeline: (enabled: boolean) => void;
   update: (timeSec: number, emberIntensity: number, burnAmount: number, pixelRatio: number) => void;
   dispose: () => void;
 }
@@ -132,6 +137,7 @@ export function createEmberSystem(pageWidth: number, pageHeight: number, count =
       uPixelRatio: { value: 1 },
       uPageWidth: { value: pageWidth },
       uPageHeight: { value: pageHeight },
+      uHdrPipeline: { value: 0.0 },
     },
   });
 
@@ -143,6 +149,9 @@ export function createEmberSystem(pageWidth: number, pageHeight: number, count =
 
   return {
     points,
+    setHdrPipeline(enabled: boolean) {
+      material.uniforms.uHdrPipeline.value = enabled ? 1.0 : 0.0;
+    },
     update(timeSec: number, emberIntensity: number, burnAmount: number, pixelRatio: number) {
       if (emberIntensity <= 0.01) {
         points.visible = false;

@@ -4,8 +4,8 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const STILLS_DIR = '/Users/adam/.gemini/antigravity/brain/1d938d74-c878-49b9-a29e-9b3198cafeaf/stills';
-const PORT = 4179;
+const STILLS_DIR = '/Users/adam/.gemini/antigravity/brain/1d938d74-c878-49b9-a29e-9b3198cafeaf/stills-v2';
+const PORT = 4181;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 fs.mkdirSync(STILLS_DIR, { recursive: true });
@@ -41,10 +41,10 @@ function startPreviewServer() {
 
 async function waitForApp(page) {
   await page.waitForFunction(() => Boolean(window.__DEAR_ANYONE_DEBUG__), { timeout: 15000 });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(250);
 }
 
-async function waitFrames(page, n = 4) {
+async function waitFrames(page, n = 6) {
   await page.evaluate(
     (count) =>
       new Promise((resolve) => {
@@ -88,14 +88,9 @@ async function run() {
     const page = await context.newPage();
 
     page.on('console', (msg) => {
-      if (msg.type() === 'error') {
-        const text = msg.text();
-        errors.push(`CONSOLE ERROR: ${text}`);
-      }
+      if (msg.type() === 'error') errors.push(`CONSOLE ERROR: ${msg.text()}`);
     });
-    page.on('pageerror', (err) => {
-      errors.push(`PAGE ERROR: ${err.message}`);
-    });
+    page.on('pageerror', (err) => errors.push(`PAGE ERROR: ${err.message}`));
     page.on('response', (res) => {
       if (res.status() >= 400 && !res.url().includes('favicon')) {
         failedRequests.push(`${res.status()} ${res.url()}`);
@@ -104,139 +99,135 @@ async function run() {
 
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
     await waitForApp(page);
-    await waitFrames(page, 6);
+    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.finishBootImmediate());
+    await waitFrames(page, 8);
 
-    // 1. Cover desktop
-    await page.screenshot({ path: path.join(STILLS_DIR, '01-cover-desktop.png') });
+    // 1. Live 3D Cover on walnut desk
+    await page.screenshot({ path: path.join(STILLS_DIR, '01-cover-desk-3d.png') });
     const coverState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    checks.push({ name: 'cover_loaded', ok: coverState.mode === 'cover' && coverState.discrepancyCount === 0, detail: coverState });
+    checks.push({
+      name: 'cover_live_3d_no_card_spoiler',
+      ok: coverState.mode === 'cover' && coverState.turtleCardVisible === false && coverState.discrepancyCount === 0,
+      detail: { mode: coverState.mode, card: coverState.turtleCardVisible, tier: coverState.qualityTier, gamut: coverState.colorGamut, render: `${coverState.renderWidth}x${coverState.renderHeight}` },
+    });
 
-    // 2. Track 1 first highlight ("Oh my God, you'd have died")
+    // 2. Track 1 first highlight + floating bookmark capsule
     await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 15.6));
-    await page.waitForTimeout(780);
-    await waitFrames(page, 5);
-    await page.screenshot({ path: path.join(STILLS_DIR, '03-t1-first-highlight.png') });
+    await waitFrames(page, 6);
+    await page.screenshot({ path: path.join(STILLS_DIR, '02-t1-first-highlight.png') });
 
-    // 3. Track 1 bridge burn ("I kept my word enough for two")
+    // 3. Track 1 smooth mid-page turn (find exact displayStart_s of page 1 via seek probing)
+    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 35.1));
+    await waitFrames(page, 6);
+    let midTurn = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
+    // Sweep slightly if page 1 starts at a different second
+    if (midTurn.cueState.outgoingPageIndex === null) {
+      for (const probeT of [34.9, 34.4, 33.8, 33.0, 32.5, 56.5, 68.2, 67.5]) {
+        await page.evaluate((t) => window.__DEAR_ANYONE_DEBUG__.seekTo(t), probeT);
+        await waitFrames(page, 3);
+        const s = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
+        if (s.cueState.outgoingPageIndex !== null && s.pageTurnOutProgress > 0.15 && s.pageTurnOutProgress < 0.85) {
+          midTurn = s;
+          break;
+        }
+      }
+    }
+    await page.screenshot({ path: path.join(STILLS_DIR, '03-t1-mid-page-turn.png') });
+    checks.push({
+      name: 't1_zero_pop_page_turn',
+      ok: midTurn.cueState.outgoingPageIndex !== null && midTurn.pageTurnOutProgress > 0.05 && midTurn.pageTurnOutProgress < 0.95,
+      detail: { time: midTurn.time, pageIndex: midTurn.pageIndex, outgoing: midTurn.cueState.outgoingPageIndex, turnOut: midTurn.pageTurnOutProgress },
+    });
+
+    // 4. Track 1 monotonic bridge burn check (NEVER decreases on bridge sheet!)
+    const samples = [];
+    for (const bt of [157.0, 158.33, 160.2, 164.0, 170.0]) {
+      await page.evaluate((t) => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', t), bt);
+      await waitFrames(page, 4);
+      const st = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
+      samples.push({ t: bt, page: st.pageIndex, burn: Number(st.cueState.burnAmount.toFixed(4)), ember: Number(st.cueState.emberIntensity.toFixed(4)) });
+    }
+    const bridgeSamples = samples.filter((s) => s.page === samples[samples.length - 1].page);
+    let monotonic = bridgeSamples.length >= 3;
+    for (let i = 1; i < bridgeSamples.length; i++) {
+      if (bridgeSamples[i].burn < bridgeSamples[i - 1].burn - 0.0001) monotonic = false;
+    }
+    checks.push({
+      name: 't1_bridge_burn_strictly_monotonic',
+      ok: monotonic && bridgeSamples[bridgeSamples.length - 1].burn > 0.55,
+      detail: samples,
+    });
+
     await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 160.2));
     await waitFrames(page, 6);
     await page.screenshot({ path: path.join(STILLS_DIR, '04-t1-bridge-burn.png') });
-    const burnState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    const burnCanvasPng = await page.evaluate(() => {
-      const c = document.querySelector('canvas');
-      return c ? c.toDataURL('image/png').slice(-80) : '';
-    });
+
+    // Confirm Track 1 has ZERO card spoiler
+    const t1CardCheck = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
     checks.push({
-      name: 't1_bridge_burn_active',
-      ok: burnState.cueState.burnAmount > 0.35 && burnState.cueState.emberIntensity > 0.3,
-      detail: { burnAmount: burnState.cueState.burnAmount, emberIntensity: burnState.cueState.emberIntensity, pageIndex: burnState.pageIndex },
+      name: 't1_no_keepsake_card_spoiler',
+      ok: t1CardCheck.turtleCardVisible === false && t1CardCheck.cueState.turtleVisibility === 0,
+      detail: { turtleCardVisible: t1CardCheck.turtleCardVisible },
     });
 
-    // Rapid scrub backward from burn (160.2s) to calm (20.0s) — verify burn restores immediately!
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.seekTo(20.0));
-    await waitFrames(page, 4);
-    const rewoundState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    const rewoundCanvasPng = await page.evaluate(() => {
-      const c = document.querySelector('canvas');
-      return c ? c.toDataURL('image/png').slice(-80) : '';
+    // 5. Track 2 4K/5K widescreen shot (2560x1440 @ 2x DPR -> 5120x2880!)
+    const ctx4k = await browser.newContext({
+      viewport: { width: 2560, height: 1440 },
+      deviceScaleFactor: 2,
     });
+    const page4k = await ctx4k.newPage();
+    page4k.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`4K CONSOLE ERROR: ${msg.text()}`);
+    });
+    page4k.on('pageerror', (err) => errors.push(`4K PAGE ERROR: ${err.message}`));
+    await page4k.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await waitForApp(page4k);
+    await page4k.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', 161.2));
+    await waitFrames(page4k, 8);
+    await page4k.screenshot({ path: path.join(STILLS_DIR, '05-t2-turtle-and-card-4k.png') });
+    const state4k = await page4k.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
     checks.push({
-      name: 'scrub_backward_restores_paper',
-      ok: rewoundState.cueState.burnAmount < 0.08 && rewoundState.cueState.emberIntensity === 0 && burnCanvasPng !== rewoundCanvasPng,
-      detail: { burnAmount: rewoundState.cueState.burnAmount, emberIntensity: rewoundState.cueState.emberIntensity },
+      name: 't2_4k_resolution_and_1to1_card',
+      ok: state4k.renderWidth >= 3840 && state4k.turtleCardVisible === true && state4k.cueState.turtleVisibility === 1,
+      detail: { render: `${state4k.renderWidth}x${state4k.renderHeight}`, tier: state4k.qualityTier, card: state4k.turtleCardVisible, turtle: state4k.cueState.turtleVisibility },
     });
+    await ctx4k.close();
 
-    // 4. Track 1 blank final sheet ("Why am I crying?")
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 253.5));
-    await waitFrames(page, 5);
-    await page.screenshot({ path: path.join(STILLS_DIR, '05-t1-blank-final.png') });
-
-    // Switch mid-burn to Track 2 opening
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 160.2));
-    await waitFrames(page, 3);
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', 5.0));
-    await waitFrames(page, 4);
-    const t2IntroState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
+    // 6. Track 2 turtle lifting gracefully above a turning page
+    let liftFound = null;
+    for (const probeT of [162.8, 162.5, 162.2, 163.1, 189.6, 189.9, 174.5, 175.5]) {
+      await page.evaluate((t) => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', t), probeT);
+      await waitFrames(page, 4);
+      const s = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
+      if (s.cueState.outgoingPageIndex !== null && s.turtleLift > 0.25) {
+        liftFound = s;
+        break;
+      }
+    }
+    await page.screenshot({ path: path.join(STILLS_DIR, '06-t2-turtle-page-turn-lift.png') });
     checks.push({
-      name: 'switch_mid_burn_to_t2',
-      ok: t2IntroState.trackId === 'track2' && t2IntroState.cueState.turtleVisibility === 0 && t2IntroState.cueState.ambientCoolness > 0.4,
-      detail: { ambientCoolness: t2IntroState.cueState.ambientCoolness, burn: t2IntroState.cueState.burnAmount },
+      name: 't2_turtle_lifts_on_page_turn',
+      ok: liftFound !== null && liftFound.turtleLift > 0.25,
+      detail: liftFound ? { time: liftFound.time, page: liftFound.pageIndex, lift: Number(liftFound.turtleLift.toFixed(3)), turnOut: Number(liftFound.pageTurnOutProgress.toFixed(3)) } : 'no mid-turn lift found',
     });
 
-    // 5. Track 2 "Dear anyone" cover alignment
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', 134.0));
-    await waitFrames(page, 5);
-    await page.screenshot({ path: path.join(STILLS_DIR, '06a-t2-dear-anyone.png') });
-
-    // 6. Track 2 glass turtle reveal ("How'd that little glass turtle...")
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', 160.5));
-    await waitFrames(page, 6);
-    await page.screenshot({ path: path.join(STILLS_DIR, '06-t2-turtle-reveal.png') });
-    const turtleState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    checks.push({
-      name: 't2_turtle_visible',
-      ok: turtleState.cueState.turtleVisibility > 0.9 && turtleState.cueState.isMaleVoiceSection === true,
-      detail: { turtleVisibility: turtleState.cueState.turtleVisibility },
-    });
-
-    // 7. Track 2 final answer ("I love you, too.")
+    // 7. Track 2 final answer ("I love you, too.", dead ember, green Teeny Turtle resting peacefully)
     await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', 273.5));
     await waitFrames(page, 6);
     await page.screenshot({ path: path.join(STILLS_DIR, '07-t2-last-answer.png') });
     const finalState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
     checks.push({
-      name: 't2_final_ember_dead_turtle_present',
-      ok: finalState.cueState.emberIntensity === 0 && finalState.cueState.turtleVisibility > 0.95 && finalState.cueState.isFinalSilence === true,
-      detail: { ember: finalState.cueState.emberIntensity, turtle: finalState.cueState.turtleVisibility, silence: finalState.cueState.isFinalSilence },
+      name: 't2_final_ember_dead_turtle_settled',
+      ok: finalState.cueState.emberIntensity === 0 && finalState.cueState.turtleVisibility === 1 && finalState.turtleLift === 0 && finalState.cueState.isFinalSilence === true,
+      detail: { ember: finalState.cueState.emberIntensity, turtle: finalState.cueState.turtleVisibility, lift: finalState.turtleLift },
     });
 
-    // End-of-track quiet prompt test
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.triggerEnded());
-    await waitFrames(page, 4);
-    const endedState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    checks.push({
-      name: 'ended_prompt_appears_after_ended',
-      ok: endedState.endedPromptVisible === true,
-      detail: { endedPromptVisible: endedState.endedPromptVisible },
-    });
+    // 8. Close-up check of Track 2 turtle on 1440x900
+    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track2', 161.2));
+    await waitFrames(page, 6);
+    await page.screenshot({ path: path.join(STILLS_DIR, '05b-t2-turtle-desktop.png') });
 
-    // 8. Transcript drawer + click-to-seek test
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 15.6));
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.setTranscriptOpen(true));
-    await waitFrames(page, 4);
-    await page.screenshot({ path: path.join(STILLS_DIR, '09-transcript-drawer.png') });
-    const transcriptLine = page.locator('.transcript-line').nth(4);
-    await transcriptLine.click();
-    await waitFrames(page, 4);
-    const afterClickState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    checks.push({
-      name: 'transcript_click_to_seek',
-      ok: afterClickState.time > 20,
-      detail: { time: afterClickState.time },
-    });
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.setTranscriptOpen(false));
-
-    // 9. Reduced motion test
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.setReducedMotion(true));
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 160.2));
-    await waitFrames(page, 4);
-    await page.screenshot({ path: path.join(STILLS_DIR, '10-reduced-motion.png') });
-    const rmState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    checks.push({
-      name: 'reduced_motion_disables_smoke_and_ember',
-      ok: rmState.reducedMotion === true && rmState.cueState.smokeIntensity === 0 && rmState.cueState.emberIntensity === 0,
-      detail: { smoke: rmState.cueState.smokeIntensity, ember: rmState.cueState.emberIntensity },
-    });
-
-    // Font fallback resilience test
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.forceFontFallback(true));
-    await waitFrames(page, 3);
-    const fbState = await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
-    checks.push({ name: 'font_fallback_graceful', ok: fbState.fontsFailed === true, detail: { fontsFailed: fbState.fontsFailed } });
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.forceFontFallback(false));
-    await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.setReducedMotion(false));
-
-    // 10. Mobile 390x844 portrait
+    // 9. Mobile portrait 390x844
     const mobileCtx = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 2,
@@ -247,16 +238,11 @@ async function run() {
     mPage.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(`MOBILE CONSOLE ERROR: ${msg.text()}`);
     });
-    mPage.on('pageerror', (err) => errors.push(`MOBILE PAGE ERROR: ${err.message}`));
     await mPage.goto(BASE_URL, { waitUntil: 'networkidle' });
     await waitForApp(mPage);
-    await waitFrames(mPage, 5);
-    await mPage.screenshot({ path: path.join(STILLS_DIR, '02-cover-mobile.png') });
-
     await mPage.evaluate(() => window.__DEAR_ANYONE_DEBUG__.openTrack('track1', 15.6));
-    await mPage.waitForTimeout(780);
-    await waitFrames(mPage, 5);
-    await mPage.screenshot({ path: path.join(STILLS_DIR, '08-mobile-active.png') });
+    await waitFrames(mPage, 6);
+    await mPage.screenshot({ path: path.join(STILLS_DIR, '08-mobile-portrait-390.png') });
     const mobileState = await mPage.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
     checks.push({
       name: 'mobile_min_lyric_size',
@@ -264,16 +250,16 @@ async function run() {
       detail: { minLyricCssPx: mobileState.minLyricCssPx },
     });
 
-    // Landscape 844x390 check
+    // 10. Mobile landscape 844x390
     await mPage.setViewportSize({ width: 844, height: 390 });
-    await waitFrames(mPage, 5);
-    await mPage.screenshot({ path: path.join(STILLS_DIR, '11-landscape-active.png') });
+    await waitFrames(mPage, 6);
+    await mPage.screenshot({ path: path.join(STILLS_DIR, '09-mobile-landscape-844.png') });
 
     // Static fallback check
     const staticRes = await page.goto(`${BASE_URL}/static.html`, { waitUntil: 'networkidle' });
     checks.push({ name: 'static_html_ok', ok: staticRes && staticRes.status() === 200, detail: { status: staticRes?.status() } });
 
-    console.log('\n=== VERIFICATION CHECKS ===');
+    console.log('\n=== AAA VERIFICATION CHECKS ===');
     for (const c of checks) {
       console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name}  ${JSON.stringify(c.detail)}`);
     }

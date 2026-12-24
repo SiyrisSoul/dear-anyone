@@ -1,6 +1,6 @@
 # Dear Anyone — Playable Journal
 
-A real-time 3D playable journal visualizer for the two-song EP **Dear Anyone**, built with Vite, TypeScript, Three.js (WebGL2), custom GLSL shaders, procedural cotton paper & ink rendering, and an accessible minimal interface.
+A real-time 3D playable journal visualizer for the two-song EP **Dear Anyone**, built with Vite, TypeScript, Three.js (WebGL2 + custom `HalfFloatType` HDR selective bloom + Display-P3 support), procedural cotton paper & ink rendering, oiled-walnut desk environment, sculpted 1:1 reference props, and a diegetic archival interface.
 
 ## Launch Locally
 
@@ -12,7 +12,7 @@ npm run dev
 Build, typecheck, and test:
 
 ```bash
-npm test          # Vitest unit tests (alignment, pagination, binary search, cue director)
+npm test          # Vitest unit tests (alignment, pagination, binary search, monotonic burn & director)
 npm run typecheck # TypeScript strict check
 npm run build     # Production build into dist/
 npm run preview   # Serve production build locally
@@ -39,30 +39,21 @@ A standalone zero-JS archival fallback is available at [`/static.html`](./public
 | Replay Track | `R` |
 | Close Drawer / Popover | `Escape` |
 
-All controls in the bottom margin expose ≥44×44px touch targets, ARIA labels, and `:focus-visible` outlines. A discreet **Timing calibration** popover allows per-track millisecond offset and per-line offset overrides persisted in `localStorage`.
+## What's Inside
 
-## Architecture
-
-- **`src/lyrics/`** — Exact JSON-to-TXT character reconciliation (handling newline-spanning punctuation tokens cleanly without stretching silences), O(log N) binary search, speaker/margin tagging, and progressive pagination.
-- **`src/director/CueDirector.ts`** — Pure, deterministic per-frame story director anchored to exact lyric timestamps (scrubbing backward restores paper, light, and burn states identically).
-- **`src/canvas/`** — Cached cotton paper grain, woven petrol-teal cloth binding textures, multiplied chisel-tip lemon-gold highlighter with wet-to-dry curves and dry-brush tooth skips, dynamic `CanvasTexture` ink layout, and a `256×256` text-protection mask preventing active/upcoming lines from burning prematurely.
-- **`src/scene/`** — Subdivided open-book arch mesh, deckled edges, kettle-stitch twine binding, custom GLSL 6-stage slow-burn cutout & rim curl shaders, cast shadows on the real ruled under-sheet, sparse curling smoke wisps, incandescent flecks, sculpted translucent turquoise glass turtle with refracted caustics, and seamless cover-lift transition.
-- **`src/audio/AudioClock.ts`** — Single `HTMLAudioElement` master clock with lazy, gracefully degraded `MediaElementAudioSourceNode` analyser energy (strictly zero in silence).
-- **`src/ui/`** — Archival cover overlay, minimal floating control bar with idle dimming, clickable transcript drawer, and WebGL2-unavailable fallback view.
+- **Live 3D Archival Stage (`src/scene/`)**
+  - **Oiled-Walnut Desk & Props (`DeskEnvironment.ts`)** — `1024×1024` procedural woodgrain desk lit by a living diagonal amber sunbeam, matte-black & brushed-brass fountain pen, and translucent yellow chisel highlighter.
+  - **Golden Dust Motes (`DustMotes.ts`)** — Sunbeam-lit dust particles drifting above the journal and desk (zero under Reduced Motion).
+  - **HDR Selective Bloom & Display-P3 (`hdrPostPass.ts`, `JournalScene.ts`)** — `HalfFloatType` offscreen target with multisampling fallback, half-res bright-extract bloom (embers, rim glints, glass pinpoints only — never blurring lyrics), ACES Filmic tone mapping, 35mm micro-grain, Display-P3 color space detection, and `ultra` tier up to `5120×2880` backing resolution.
+  - **Zero-Pop 3-Sheet Stack (`JournalScene.ts`)** — Dedicated `underPageMesh` (next sheet visible through real burnt cutouts), seated `activePageMesh`, curling `turningOutMesh` (outgoing sheet lifting smoothly with cast shadow), and `coverMesh`.
+  - **1:1 Teeny Turtle & Keepsake Card (`GlassTurtle.ts`, `TurtleCard.ts`)** — Sculpted translucent emerald-green Teeny Turtle (oversized bulbous head, bead eyes, mouth dimple, 6-plate polar-UV painted shell with thick glossy black seams & rim, 4 chubby paws, bulb tail, lifting gracefully above turning pages) with emerald-lime & sunlit gold caustic lace, plus the cellophane-wrapped `"YOU'RE TURTLEY AWESOME"` keepsake card revealed beside the journal on Track II (zero spoilers on Cover or Track I).
+- **Monotonic Burn Physics & Cue Director (`src/director/CueDirector.ts`)** — Strictly monotonic per-sheet burning (no un-burning backward on the same page during forward playback), early living warmth, Track I bridge breakthrough, smooth `turtleLift` page-turn arcs, complete quiet restraint during Track II's darkest passage, ember cooling strictly before `"I love you, too."`, and full determinism on backward scrub.
+- **Diegetic UI (`src/ui/`, `src/styles/main.css`)** — Archival darkroom loading curtain with spun-gold progress thread, transparent live-3D cover overlay with brushed-brass `Open journal` button, floating smoked-petrol & brass-hairline bookmark controls capsule (docked 3-row 44px touch layout on mobile portrait), and folded-letter transcript drawer with Display-P3 CSS tokens.
+- **Exact Lyric Alignment (`src/lyrics/`)** — Character-exact JSON-to-TXT reconciliation (0 discrepancies on both tracks; newline-spanning punctuation splits cleanly), O(log N) binary search, and `localStorage` timing calibration.
 
 ## Verification Report
 
-- **Automated unit tests (`npm test`)**: 12/12 passing across both actual kit JSON/TXT files (0 discrepancies, exact newline boundary preservation, determinism, reduced motion).
-- **TypeScript & production build**: Clean strict `tsc --noEmit` and Vite build with all `@fontsource` fonts bundled locally (no external CDN requests).
-- **Headless Chrome visual & behavioral suite (`scripts/verify-visuals.mjs`)**: 12/12 checks passing, 0 console errors, 0 page errors, 0 failed network requests across:
-  - Desktop `1440×900` (2× DPR): cover, Track 1 opening highlight, Track 1 bridge corner burn + cutout + cast shadow, backward scrub restoration, Track 1 sparse final sheet, Track 2 `"Dear anyone"` alignment, Track 2 glass turtle + caustics, Track 2 final answer with dead ember, transcript drawer click-to-seek, reduced motion mode, font fallback resilience, and `/static.html`.
-  - Mobile portrait `390×844` (2× DPR): cover framing, active lyrics (`19.07` CSS px min), zero-overlap 3-row 44px touch controls.
-  - Mobile landscape `844×390` (2× DPR): wide viewport framing verified.
-- **Untested physical hardware targets**: Physical iPhone iOS Safari hardware (safe-area bounce, hardware audio-interruption resumption, WebGL transmission shader perf) and physical desktop Safari were not directly tested in this headless macOS Chrome environment.
-
-## Tuning Art Cues & Timing
-
-- **Per-track / per-phrase sync offsets**: Adjustable live via the bottom bar calibration popover, or directly in `src/data/timingOverrides.ts`.
-- **Directed moments & burn pacing**: `src/director/CueDirector.ts`.
-- **Burn field shape, ember palette, caustics & lighting**: `src/scene/shaders/burnField.glsl.ts`, `src/scene/shaders/pageFragment.glsl.ts`, `src/scene/shaders/underPageFragment.glsl.ts`.
-- **Highlighter wet/dry pigment & typography scale**: `src/canvas/Highlighter.ts` and `src/canvas/PageTextureRenderer.ts`.
+- **Unit tests (`npm test`):** **15/15 passing** (alignment, pagination, monotonic Track I bridge burn, zero-pop page turn choreography, turtle lift arc, keepsake card secrecy, determinism, reduced motion).
+- **TypeScript & production build:** Clean `tsc --noEmit` and Vite build (`dist/`), all `@fontsource` fonts bundled locally.
+- **Headless Chrome visual & behavioral suite (`scripts/verify-visuals.mjs`):** All checks passing, **0 console errors**, **0 page errors**, **0 failed requests**, including `2560×1440` (`5120×2880` 5K backing @ `ultra` tier), `1440×900` desktop, `390×844` mobile portrait (`19.07` CSS px min lyric), and `844×390` mobile landscape.
+- **Note on privacy & untested targets:** `refs/` and `Dear-Anyone-Kit.zip` are strictly excluded via `.gitignore`. Physical iPhone iOS Safari hardware and physical HDR Display-P3 panel calibration were not directly observed inside headless macOS Chrome.

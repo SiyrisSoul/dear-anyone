@@ -16,6 +16,7 @@ const SMOKE_FRAGMENT_SHADER = /* glsl */ `
 uniform float uTime;
 uniform float uOpacity;
 uniform float uWarmth;
+uniform float uHdrPipeline;
 
 varying vec2 vUv;
 varying float vSeed;
@@ -68,10 +69,14 @@ void main() {
   float alpha = core * vFade * (0.45 + 0.55 * strand) * uOpacity;
   if (alpha < 0.004) discard;
 
-  // Warm amber bounce tint near base fading into cool petrol-silver smoke above
-  vec3 coolSmoke = vec3(0.68, 0.74, 0.75);
-  vec3 warmBase = vec3(0.95, 0.76, 0.54);
-  vec3 col = mix(coolSmoke, warmBase, (1.0 - smoothstep(0.0, 0.42, uv.y)) * clamp(uWarmth, 0.0, 1.0) * 0.68);
+  // Warm amber sunlit rim lighting catching upper-right edge wisps + bounce tint at base
+  vec3 coolSmoke = vec3(0.58, 0.68, 0.72);
+  vec3 warmBase = vec3(1.10, 0.64, 0.30);
+  vec3 sunlitRim = mix(vec3(1.0, 0.80, 0.48), vec3(1.24, 0.90, 0.52), uHdrPipeline);
+  float baseMix = (1.0 - smoothstep(0.0, 0.42, uv.y)) * clamp(uWarmth, 0.0, 1.0) * 0.68;
+  float edgeRim = smoothstep(0.18, 0.65, abs(ribbonX) / max(width, 0.05)) * smoothstep(0.10, 0.55, uv.y) * smoothstep(0.25, 0.9, uv.x);
+  vec3 col = mix(coolSmoke, warmBase, baseMix);
+  col = mix(col, sunlitRim, edgeRim * clamp(uWarmth, 0.0, 1.0) * 0.58);
 
   gl_FragColor = vec4(col, alpha);
 }
@@ -79,6 +84,7 @@ void main() {
 
 export interface SmokeSystem {
   group: THREE.Group;
+  setHdrPipeline: (enabled: boolean) => void;
   update: (timeSec: number, smokeIntensity: number, burnAmount: number, warmth: number) => void;
   dispose: () => void;
 }
@@ -103,6 +109,7 @@ export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCou
       uTime: { value: 0 },
       uOpacity: { value: 0 },
       uWarmth: { value: 0.75 },
+      uHdrPipeline: { value: 0.0 },
     },
   });
 
@@ -139,6 +146,9 @@ export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCou
 
   return {
     group,
+    setHdrPipeline(enabled: boolean) {
+      material.uniforms.uHdrPipeline.value = enabled ? 1.0 : 0.0;
+    },
     update(timeSec: number, smokeIntensity: number, burnAmount: number, warmth: number) {
       if (smokeIntensity <= 0.01) {
         group.visible = false;

@@ -2,6 +2,7 @@ node_modules
 dist
 .vercel
 Dear-Anyone-Kit.zip
+refs/
 .DS_Store
 test-results
 verification-stills

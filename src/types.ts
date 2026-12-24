@@ -2,7 +2,7 @@ export type TrackId = 'track1' | 'track2';
 
 export type AppMode = 'cover' | 'playing';
 
-export type QualityTier = 'high' | 'medium' | 'low';
+export type QualityTier = 'ultra' | 'high' | 'medium' | 'low';
 
 export type VoiceKind = 'female' | 'whisper-cover' | 'male';
 
@@ -136,11 +136,21 @@ export interface CameraTarget {
   rotZ: number;
 }
 
+export interface TurtlePosOffset {
+  du: number;
+  dv: number;
+  rotZ: number;
+}
+
 export interface CueState {
   trackId: TrackId;
   time: number;
   pageIndex: number;
-  /** 0..1 progress of local corner/page transition burn */
+  /** Outgoing page index while a physical turn curl is lifting away (null once settled) */
+  outgoingPageIndex: number | null;
+  /** 0..1 progress of outgoing page lifting off the seated active sheet */
+  pageTurnOutProgress: number;
+  /** 0..1 progress of local corner/page transition burn (strictly monotonic per sheet) */
   burnAmount: number;
   /** 0..1 slow outer-edge burn over the duration of the track */
   edgeBurnAmount: number;
@@ -160,14 +170,22 @@ export interface CueState {
   embossOpeningAmount: number;
   /** 0..1 alignment blend matching Dear-Anyone.jpg around 134s on Track 2 */
   coverAlignBlend: number;
-  /** 0..1 visibility of the sculpted translucent glass turtle */
+  /** 0..1 visibility of the sculpted translucent green Teeny Turtle */
   turtleVisibility: number;
-  /** 0..1 warm internal refraction glow boost on the glass turtle */
+  /** 0..1 smooth arc lift height for turtle arrival and clearing turning pages */
+  turtleLift: number;
+  /** Calm resting pose offset choreography across Track 2 */
+  turtlePosOffset: TurtlePosOffset;
+  /** 0..1 visibility of the 1:1 keepsake card resting on the walnut desk */
+  turtleCardVisibility: number;
+  /** 0..1 warm internal refraction glow boost on the turtle */
   turtleGlow: number;
   /** 0..1 twin-flame dual warm reflections approaching on the page */
   twinFlameWarmth: number;
   /** 0..1 fine hairline vertical split-screen line */
   splitScreenLineAlpha: number;
+  /** 0..1 ambient golden sunlit dust motes density (0 in reduced motion) */
+  dustIntensity: number;
   /** 0..1 multiplier applied to smoothed audio energy (0 in silence & Nicole outro) */
   audioReactivityScale: number;
   /** Target camera framing */
@@ -178,7 +196,7 @@ export interface CueState {
   spacebarGapActive: boolean;
   /** True on Track 2 from 135.99s onward (his response) */
   isMaleVoiceSection: boolean;
-  /** 0..1 page turn animation progress between consecutive sheets */
+  /** 0..1 legacy page turn progress kept for backwards compatibility (0 when using turningOutMesh) */
   pageTurnProgress: number;
   /** 0..1 subtle capillary teardrop stain near lower right/bottom */
   teardropAlpha: number;
@@ -212,6 +230,7 @@ export interface DebugHandle {
   setTranscriptOpen: (open: boolean) => void;
   triggerEnded: () => void;
   forceFontFallback: (failed?: boolean) => void;
+  finishBootImmediate: () => void;
   getState: () => {
     mode: AppMode;
     trackId: TrackId;
@@ -229,6 +248,13 @@ export interface DebugHandle {
     minLyricCssPx: number;
     discrepancyCount: number;
     fontsFailed: boolean;
+    isHdrActive: boolean;
+    colorGamut: string;
+    renderWidth: number;
+    renderHeight: number;
+    turtleCardVisible: boolean;
+    pageTurnOutProgress: number;
+    turtleLift: number;
   };
 }
 

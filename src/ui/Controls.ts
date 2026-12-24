@@ -76,10 +76,16 @@ export class Controls {
   private currentLineIndex: number | null = null;
   private currentTrackOffsetMs = 0;
   private currentLineOffsetMs = 0;
+  private bootDone = false;
+  private bootProgress = 0;
   private disposed = false;
 
   // DOM references
   private readonly rootEl: HTMLElement;
+  private readonly bootCurtainEl: HTMLElement;
+  private readonly bootTrackEl: HTMLElement;
+  private readonly bootFillEl: HTMLElement;
+  private readonly bootStatusEl: HTMLElement;
   private readonly coverEl: HTMLElement;
   private readonly openJournalBtn: HTMLButtonElement;
   private readonly barEl: HTMLElement;
@@ -121,7 +127,34 @@ export class Controls {
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'ui-layer';
 
-    // Cover overlay
+    // Cinematic Archival Loading Curtain
+    this.bootCurtainEl = document.createElement('div');
+    this.bootCurtainEl.className = 'boot-curtain';
+    this.bootCurtainEl.setAttribute('role', 'status');
+    this.bootCurtainEl.setAttribute('aria-live', 'polite');
+    this.bootCurtainEl.setAttribute('aria-label', 'Opening Dear Anyone');
+    this.bootCurtainEl.innerHTML = `
+      <div class="boot-vignette" aria-hidden="true"></div>
+      <div class="boot-center">
+        <div class="boot-title" aria-hidden="true">Dear Anyone</div>
+        <div
+          class="boot-track"
+          role="progressbar"
+          aria-label="Loading progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <span class="boot-track-fill"></span>
+        </div>
+        <p class="boot-status">Opening the journal...</p>
+      </div>
+    `;
+    this.bootTrackEl = this.bootCurtainEl.querySelector('.boot-track') as HTMLElement;
+    this.bootFillEl = this.bootCurtainEl.querySelector('.boot-track-fill') as HTMLElement;
+    this.bootStatusEl = this.bootCurtainEl.querySelector('.boot-status') as HTMLElement;
+
+    // Diegetic Live-3D Cover Overlay (transparent over the live sunlit 3D journal)
     this.coverEl = document.createElement('section');
     this.coverEl.className = 'cover-overlay';
     this.coverEl.setAttribute('aria-label', 'Dear Anyone');
@@ -130,30 +163,20 @@ export class Controls {
     const track2 = this.tracks[1];
 
     this.coverEl.innerHTML = `
-      <div class="cover-stage">
-        <h1 class="sr-only">Dear Anyone</h1>
-        <figure class="cover-art-frame">
-          <img
-            src="/media/Dear-Anyone.jpg"
-            alt="Dear Anyone — handwritten journal cover"
-            class="cover-artwork"
-            decoding="async"
-            fetchpriority="high"
-          />
-        </figure>
-      </div>
+      <h1 class="sr-only">Dear Anyone</h1>
+      <div class="cover-scrim" aria-hidden="true"></div>
       <div class="cover-margin">
         <div class="cover-actions">
           <button type="button" class="cover-link cover-link--left" data-cover-track="track1">
             <span class="cover-link-num">${track1?.romanNumeral ?? 'I'}.</span>
-            <span>${track1?.title ?? 'I Wrote You Here Instead'}</span>
+            <span class="cover-link-title">${track1?.title ?? 'I Wrote You Here Instead'}</span>
           </button>
           <button type="button" class="cover-open-btn" data-action="open-journal">
-            Open journal
+            <span class="cover-open-label">Open journal</span>
           </button>
           <button type="button" class="cover-link cover-link--right" data-cover-track="track2">
             <span class="cover-link-num">${track2?.romanNumeral ?? 'II'}.</span>
-            <span>${track2?.title ?? 'Tell Me Something Specific'}</span>
+            <span class="cover-link-title">${track2?.title ?? 'Tell Me Something Specific'}</span>
           </button>
         </div>
         <div class="cover-sublinks">
@@ -397,7 +420,14 @@ export class Controls {
       this.trackOptionButtons.set(id, btn);
     });
 
-    this.rootEl.append(this.coverEl, this.loadingEl, this.noticeEl, this.endedPromptEl, this.barEl);
+    this.rootEl.append(
+      this.bootCurtainEl,
+      this.coverEl,
+      this.loadingEl,
+      this.noticeEl,
+      this.endedPromptEl,
+      this.barEl
+    );
     this.container.appendChild(this.rootEl);
 
     this.syncTrackUI();
@@ -771,8 +801,14 @@ export class Controls {
     }, IDLE_DIM_DELAY_MS);
   }
 
-  private syncModeUI(): void {
+  private syncModeUI(immediate = false): void {
     const isCover = this.mode === 'cover';
+
+    if (immediate) {
+      this.coverEl.classList.add('is-immediate');
+      this.barEl.classList.add('is-immediate');
+    }
+
     this.coverEl.classList.toggle('is-hidden', !isCover);
     this.coverEl.setAttribute('aria-hidden', String(!isCover));
     if ('inert' in this.coverEl) {
@@ -783,6 +819,16 @@ export class Controls {
     this.barEl.setAttribute('aria-hidden', String(isCover));
     if ('inert' in this.barEl) {
       (this.barEl as HTMLElement & { inert: boolean }).inert = isCover;
+    }
+
+    if (immediate) {
+      void this.coverEl.offsetWidth;
+      void this.barEl.offsetWidth;
+      window.requestAnimationFrame(() => {
+        if (this.disposed) return;
+        this.coverEl.classList.remove('is-immediate');
+        this.barEl.classList.remove('is-immediate');
+      });
     }
 
     if (isCover) {
@@ -825,10 +871,52 @@ export class Controls {
   }
 
   // Public API
-  public setMode(mode: AppMode): void {
-    if (this.mode === mode) return;
+  public setBootProgress(progress01: number, label?: string): void {
+    if (this.disposed) return;
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(progress01) ? progress01 : 0));
+    this.bootProgress = Math.max(this.bootProgress, clamped);
+    const pct = Math.round(this.bootProgress * 100);
+    this.bootFillEl.style.transform = `scaleX(${this.bootProgress.toFixed(4)})`;
+    this.bootTrackEl.setAttribute('aria-valuenow', String(pct));
+    if (label !== undefined) {
+      this.bootStatusEl.textContent = label;
+    }
+  }
+
+  public finishBoot(immediate = false): void {
+    if (this.disposed) return;
+    this.bootDone = true;
+    this.bootProgress = 1;
+    this.bootFillEl.style.transform = 'scaleX(1)';
+    this.bootTrackEl.setAttribute('aria-valuenow', '100');
+
+    if (immediate) {
+      this.bootCurtainEl.classList.add('is-immediate');
+    }
+
+    this.bootCurtainEl.classList.add('is-done');
+    this.bootCurtainEl.setAttribute('aria-hidden', 'true');
+    if ('inert' in this.bootCurtainEl) {
+      (this.bootCurtainEl as HTMLElement & { inert: boolean }).inert = true;
+    }
+
+    if (immediate) {
+      void this.bootCurtainEl.offsetWidth;
+      window.requestAnimationFrame(() => {
+        if (this.disposed) return;
+        this.bootCurtainEl.classList.remove('is-immediate');
+      });
+    }
+  }
+
+  public isBootFinished(): boolean {
+    return this.bootDone;
+  }
+
+  public setMode(mode: AppMode, immediate = false): void {
+    if (this.mode === mode && !immediate) return;
     this.mode = mode;
-    this.syncModeUI();
+    this.syncModeUI(immediate);
   }
 
   public setTrack(trackId: TrackId): void {

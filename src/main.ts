@@ -31,11 +31,16 @@ import { FallbackView } from './ui/FallbackView.ts';
 import { TranscriptDrawer } from './ui/TranscriptDrawer.ts';
 
 function detectInitialQualityTier(): QualityTier {
-  const isMobile = window.matchMedia('(max-width: 640px)').matches || /iPhone|iPad|Android/i.test(navigator.userAgent);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
   const dpr = window.devicePixelRatio || 1;
+  const isMobile = window.matchMedia('(max-width: 640px)').matches || /iPhone|iPad|Android/i.test(navigator.userAgent);
   const cores = navigator.hardwareConcurrency || 4;
   if (isMobile) {
     return cores >= 6 && dpr >= 2 ? 'medium' : 'low';
+  }
+  if (cores >= 8 && Math.max(vw, vh) * dpr >= 2560) {
+    return 'ultra';
   }
   return cores >= 4 ? 'high' : 'medium';
 }
@@ -47,22 +52,28 @@ function getPageTextureDimensions(
 ): { widthPx: number; heightPx: number } {
   const isPortrait = viewportHeight > viewportWidth;
   if (isPortrait) {
-    // Portrait uses higher relative crispness so small phone screens keep sharp 18-22+ CSS px ink
-    const w = qualityTier === 'high' ? 1280 : qualityTier === 'medium' ? 1152 : 1024;
+    const w = qualityTier === 'ultra' || qualityTier === 'high' ? 1280 : qualityTier === 'medium' ? 1152 : 1024;
     return { widthPx: w, heightPx: w };
   }
-  if (qualityTier === 'high') return { widthPx: 1536, heightPx: 1536 };
-  if (qualityTier === 'medium') return { widthPx: 1280, heightPx: 1280 };
+  if (qualityTier === 'ultra') {
+    const target = viewportWidth >= 1920 ? 2560 : 2048;
+    return { widthPx: target, heightPx: target };
+  }
+  if (qualityTier === 'high') return { widthPx: 1792, heightPx: 1792 };
+  if (qualityTier === 'medium') return { widthPx: 1408, heightPx: 1408 };
   return { widthPx: 1024, heightPx: 1024 };
 }
 
-function getTurtleUvForViewport(viewportWidth: number, viewportHeight: number, isFinalPage: boolean): { u: number; v: number } {
+function getTurtleUvForViewport(
+  viewportWidth: number,
+  viewportHeight: number,
+  isFinalPage: boolean
+): { u: number; v: number } {
   const isPortrait = viewportHeight > viewportWidth;
   if (isFinalPage) {
-    // Rest quietly in the sunlit warm pocket beneath the final answer
     return isPortrait ? { u: 0.56, v: 0.27 } : { u: 0.58, v: 0.26 };
   }
-  return isPortrait ? { u: 0.58, v: 0.22 } : { u: 0.58, v: 0.22 };
+  return isPortrait ? { u: 0.58, v: 0.22 } : { u: 0.57, v: 0.23 };
 }
 
 async function fetchTrackData(trackId: TrackId): Promise<TrackTranscript> {
@@ -83,35 +94,17 @@ async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app');
   if (!appEl) return;
 
-  // Load both transcripts upfront (tiny JSON + TXT files, ~80KB total)
-  const [rawT1, rawT2] = await Promise.all([
-    fetchTrackData('track1'),
-    fetchTrackData('track2'),
-  ]);
-
-  const rawTranscripts: Record<TrackId, TrackTranscript> = {
-    track1: rawT1,
-    track2: rawT2,
-  };
-
-  let calibration: TimingCalibration = loadTimingCalibration();
-  let transcripts: Record<TrackId, TrackTranscript> = {
-    track1: applyTimingCalibration(rawT1, calibration),
-    track2: applyTimingCalibration(rawT2, calibration),
-  };
-
-  // Report any alignment discrepancies softly to console during development only
-  if (import.meta.env.DEV) {
-    for (const tid of ['track1', 'track2'] as const) {
-      if (transcripts[tid].discrepancies.length > 0) {
-        console.info(`[Dear Anyone] ${tid} alignment discrepancies:`, transcripts[tid].discrepancies);
-      }
-    }
-  }
-
-  // Graceful fallback if WebGL2 is unavailable
+  // Check WebGL2 upfront so fallback path doesn't wait unnecessarily
   if (!JournalScene.isWebGL2Supported()) {
-    new FallbackView(appEl, { tracks: TRACK_LIST, transcripts });
+    const [rawT1, rawT2] = await Promise.all([fetchTrackData('track1'), fetchTrackData('track2')]);
+    const cal = loadTimingCalibration();
+    new FallbackView(appEl, {
+      tracks: TRACK_LIST,
+      transcripts: {
+        track1: applyTimingCalibration(rawT1, cal),
+        track2: applyTimingCalibration(rawT2, cal),
+      },
+    });
     return;
   }
 
@@ -125,55 +118,50 @@ async function bootstrap(): Promise<void> {
   let viewportHeight = window.innerHeight;
   let lastPageIndex = -1;
   let lastUnderPageKey = '';
+  let lastOutgoingPageKey = '';
   let lastMinLyricCssPx = 20;
   let lastTimeSec = 0;
   let endedPromptVisible = false;
   let rafId: number | null = null;
   let lastFrameMs = performance.now();
-  let wakeUntilMs = performance.now() + 2000;
+  let wakeUntilMs = performance.now() + 2600;
   let disposed = false;
 
-  // Canvas stage container
+  // Mount canvas stage container immediately behind boot curtain
   const stageEl = document.createElement('div');
   stageEl.className = 'journal-stage';
   appEl.appendChild(stageEl);
 
-  // Initialize 3D scene
+  // Temporary placeholders until transcripts resolve
+  let rawTranscripts!: Record<TrackId, TrackTranscript>;
+  let calibration: TimingCalibration = loadTimingCalibration();
+  let transcripts!: Record<TrackId, TrackTranscript>;
+
+  // Create scene immediately so cover texture & GPU environment warm up during boot
   const scene = new JournalScene(
     stageEl,
     qualityTier,
     () => {
-      controls.showNotice('Graphics context paused — restoring journal…', 6000);
+      controls?.showNotice('Graphics context paused — restoring journal…', 6000);
     },
     () => {
-      controls.showNotice('Journal surface restored.', 2200);
+      controls?.showNotice('Journal surface restored.', 2200);
       lastPageIndex = -1;
       lastUnderPageKey = '';
+      lastOutgoingPageKey = '';
       wake(1200);
       renderFrame(true);
     }
   );
   scene.resize(viewportWidth, viewportHeight);
 
-  // Initialize paper & highlighter renderer + share woven cloth binding textures
-  const pageRenderer = new PageTextureRenderer();
-  const bindingTex = getBindingClothTextures(512);
-  scene.setBindingTextures(bindingTex.albedoCanvas, bindingTex.bumpCanvas);
-
-  // Preload local bundled fonts safely (non-blocking if fallback triggers)
-  void pageRenderer.ensureFontsLoaded(2500).then(() => {
-    lastPageIndex = -1;
-    wake(600);
-    renderFrame(true);
-  });
-
   // Audio master clock
   const audio = new AudioClock({
     onPlayStateChange: (playing) => {
-      controls.setPlaying(playing);
+      controls?.setPlaying(playing);
       if (playing) {
         endedPromptVisible = false;
-        controls.hideEndedPrompt();
+        controls?.hideEndedPrompt();
         wake(1500);
       }
       startLoopIfNeeded();
@@ -182,42 +170,24 @@ async function bootstrap(): Promise<void> {
       handleTrackEnded();
     },
     onTimeUpdate: (timeSec, durationSec) => {
-      controls.setTime(timeSec, durationSec);
+      controls?.setTime(timeSec, durationSec);
       syncCalibrationReadout(timeSec);
-      transcriptDrawer.updateTime(timeSec);
+      transcriptDrawer?.updateTime(timeSec);
       if (!audio.isPaused()) wake(400);
     },
     onError: (msg) => {
-      controls.showNotice(msg, 5000);
+      controls?.showNotice(msg, 5000);
     },
     onAutoplayBlocked: () => {
-      controls.showNotice('Tap play to begin audio.', 4000);
+      controls?.showNotice('Tap play to begin audio.', 4000);
       wake(400);
     },
     onAudioInterrupt: () => {
-      controls.showNotice('Playback paused — tap play to resume.', 4000);
+      controls?.showNotice('Playback paused — tap play to resume.', 4000);
     },
   });
 
-  // Transcript drawer
-  const transcriptDrawer = new TranscriptDrawer(appEl, {
-    tracks: TRACK_LIST,
-    transcripts,
-    callbacks: {
-      onSelectTrack: (selectedId) => {
-        transcriptDrawer.setDisplayedTrack(selectedId);
-      },
-      onSeekLine: (selectedId, timeSec) => {
-        void openAndSeek(selectedId, timeSec, false);
-      },
-      onClose: () => {
-        transcriptDrawer.setOpen(false);
-        controls.setTranscriptOpen(false);
-      },
-    },
-  });
-
-  // Controls & Cover UI
+  // Controls & Boot Curtain mounted right away for an immediate cinematic loading screen
   const controls = new Controls(appEl, {
     tracks: TRACK_LIST,
     volumeControlSupported: audio.canControlVolume(),
@@ -231,8 +201,8 @@ async function bootstrap(): Promise<void> {
         } else {
           trackId = selectedId;
           controls.setTrack(trackId);
-          transcriptDrawer.setDisplayedTrack(trackId);
-          transcriptDrawer.setPlayingTrack(trackId);
+          transcriptDrawer?.setDisplayedTrack(trackId);
+          transcriptDrawer?.setPlayingTrack(trackId);
         }
       },
       onTogglePlay: () => {
@@ -251,13 +221,11 @@ async function bootstrap(): Promise<void> {
         if (curTime > 4) {
           seekTo(0);
         } else {
-          const prevId: TrackId = trackId === 'track2' ? 'track1' : 'track1';
-          void switchTrack(prevId, 0, !audio.isPaused(), true);
+          void switchTrack('track1', 0, !audio.isPaused(), true);
         }
       },
       onNextTrack: () => {
-        const nextId: TrackId = trackId === 'track1' ? 'track2' : 'track1';
-        void switchTrack(nextId, 0, !audio.isPaused(), true);
+        void switchTrack('track2', 0, !audio.isPaused(), true);
       },
       onSeek: (timeSec) => {
         seekTo(timeSec);
@@ -278,6 +246,7 @@ async function bootstrap(): Promise<void> {
         controls.setPlayBoth(playBoth);
       },
       onToggleTranscript: () => {
+        if (!transcriptDrawer) return;
         const nextOpen = !transcriptDrawer.isOpen();
         transcriptDrawer.setDisplayedTrack(trackId);
         transcriptDrawer.setOpen(nextOpen);
@@ -333,7 +302,11 @@ async function bootstrap(): Promise<void> {
           ...calibration,
           [tid]: { offsetSec: 0, phraseOffsets: {} },
         };
-        if (tid === 'track1' && Object.keys(calibration.track2.phraseOffsets).length === 0 && calibration.track2.offsetSec === 0) {
+        if (
+          tid === 'track1' &&
+          Object.keys(calibration.track2.phraseOffsets).length === 0 &&
+          calibration.track2.offsetSec === 0
+        ) {
           calibration = resetTimingCalibration();
         }
         applyAndSaveCalibration();
@@ -341,22 +314,83 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  controls.setBootProgress(0.18, 'Preparing paper & ink…');
+
+  // Stage 1: Load both exact transcripts
+  const [rawT1, rawT2] = await Promise.all([
+    fetchTrackData('track1'),
+    fetchTrackData('track2'),
+  ]);
+  rawTranscripts = { track1: rawT1, track2: rawT2 };
+  transcripts = {
+    track1: applyTimingCalibration(rawT1, calibration),
+    track2: applyTimingCalibration(rawT2, calibration),
+  };
+
+  if (import.meta.env.DEV) {
+    for (const tid of ['track1', 'track2'] as const) {
+      if (transcripts[tid].discrepancies.length > 0) {
+        console.info(`[Dear Anyone] ${tid} alignment discrepancies:`, transcripts[tid].discrepancies);
+      }
+    }
+  }
+
+  controls.setBootProgress(0.48, 'Stitching binding…');
+
+  // Stage 2: Initialize paper/ink renderer & cloth spine textures
+  const pageRenderer = new PageTextureRenderer();
+  const bindingTex = getBindingClothTextures(512);
+  scene.setBindingTextures(bindingTex.albedoCanvas, bindingTex.bumpCanvas);
+
+  // Transcript drawer
+  const transcriptDrawer = new TranscriptDrawer(appEl, {
+    tracks: TRACK_LIST,
+    transcripts,
+    callbacks: {
+      onSelectTrack: (selectedId) => {
+        transcriptDrawer.setDisplayedTrack(selectedId);
+      },
+      onSeekLine: (selectedId, timeSec) => {
+        void openAndSeek(selectedId, timeSec, false);
+      },
+      onClose: () => {
+        transcriptDrawer.setOpen(false);
+        controls.setTranscriptOpen(false);
+      },
+    },
+  });
+
+  controls.setBootProgress(0.74, 'Setting the desk light…');
+
+  // Wait for bundled local fonts (gracefully bounded to 2.5s) + track1 metadata
+  await Promise.all([
+    pageRenderer.ensureFontsLoaded(2500),
+    audio.loadTrack(TRACKS[trackId], false),
+  ]);
+
   // Sync initial UI state
   document.documentElement.dataset.reducedMotion = String(reducedMotion);
   controls.setReducedMotion(reducedMotion);
   controls.setPlayBoth(playBoth);
   controls.setTrack(trackId);
-  controls.setMode(mode);
+  controls.setMode(mode, true);
   controls.setVolume(audio.getVolume(), audio.isMuted());
-  transcriptDrawer.setReducedMotion(reducedMotion);
-
-  // Preload track1 metadata silently so cover transition is instantaneous
-  await audio.loadTrack(TRACKS[trackId], false);
   controls.setTime(0, TRACKS[trackId].durationSec);
+  transcriptDrawer.setReducedMotion(reducedMotion);
   syncCalibrationReadout(0);
 
-  // Render initial cover frame immediately
+  controls.setBootProgress(1.0, 'Opening the journal…');
+
+  // Warm up first live 3D cover frame so dissolve reveals the sunlit desk instantaneously
   renderFrame(true);
+  startLoopIfNeeded();
+
+  // Gentle graceful curtain dissolve into live 3D scene
+  window.setTimeout(() => {
+    if (!disposed) {
+      controls.finishBoot(reducedMotion);
+    }
+  }, 260);
 
   function setReducedMotion(enabled: boolean): void {
     reducedMotion = enabled;
@@ -375,12 +409,14 @@ async function bootstrap(): Promise<void> {
     };
     lastPageIndex = -1;
     lastUnderPageKey = '';
+    lastOutgoingPageKey = '';
     syncCalibrationReadout(audio.getTime());
     wake(400);
     renderFrame(true);
   }
 
   function syncCalibrationReadout(timeSec: number): void {
+    if (!transcripts) return;
     const t = transcripts[trackId];
     const lineIdx = findActiveLineIndexAt(t.lines, timeSec);
     const activeLine = lineIdx >= 0 ? t.lines[lineIdx] : null;
@@ -406,10 +442,10 @@ async function bootstrap(): Promise<void> {
     if (switching) {
       lastPageIndex = -1;
       lastUnderPageKey = '';
+      lastOutgoingPageKey = '';
       await audio.loadTrack(TRACKS[trackId], autoPlay);
     }
 
-    // Trigger dimensional cover curl reveal
     scene.triggerCoverTransition('open', reducedMotion);
     wake(1600);
     renderFrame(true);
@@ -438,6 +474,7 @@ async function bootstrap(): Promise<void> {
     if (switching) {
       lastPageIndex = -1;
       lastUnderPageKey = '';
+      lastOutgoingPageKey = '';
       await audio.loadTrack(TRACKS[trackId], false);
     }
 
@@ -473,6 +510,7 @@ async function bootstrap(): Promise<void> {
 
     lastPageIndex = -1;
     lastUnderPageKey = '';
+    lastOutgoingPageKey = '';
 
     await audio.loadTrack(TRACKS[trackId], false);
     audio.seek(startTimeSec);
@@ -525,7 +563,6 @@ async function bootstrap(): Promise<void> {
 
   function handleTrackEnded(): void {
     if (trackId === 'track1' && playBoth) {
-      // Attempt explicit two-song continuous listening; surface gentle button if blocked
       void switchTrack('track2', 0, false, true).then(async () => {
         const started = await audio.play();
         if (!started) {
@@ -554,6 +591,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function renderFrame(forceImmediate = false): void {
+    if (!transcripts) return;
     const nowMs = performance.now();
     const dt = Math.min(Math.max((nowMs - lastFrameMs) / 1000, 0), 0.05);
     lastFrameMs = nowMs;
@@ -581,6 +619,44 @@ async function bootstrap(): Promise<void> {
 
     scene.setActivePageTextures(texResult.colorTexture, texResult.protectTexture, activePage.burnSeed);
 
+    // Zero-pop outgoing page curling layer when transitioning into activePage
+    if (cueState.outgoingPageIndex !== null) {
+      const outPage = transcript.pages[cueState.outgoingPageIndex];
+      if (outPage) {
+        const outKey = `${outPage.trackId}-${outPage.pageIndex}-${widthPx}-${heightPx}-${viewportWidth}-${pageRenderer.fontsFailed}`;
+        if (outKey !== lastOutgoingPageKey) {
+          const outCue = computeCueState(
+            trackId,
+            Math.max(outPage.displayStart_s, outPage.displayEnd_s - 0.1),
+            outPage,
+            0,
+            reducedMotion
+          );
+          const outTex = pageRenderer.renderOutgoingSheet(
+            outPage,
+            outPage.displayEnd_s,
+            outCue,
+            widthPx,
+            heightPx,
+            viewportWidth,
+            viewportHeight,
+            qualityTier
+          );
+          scene.setOutgoingPageState(
+            outTex.colorTexture,
+            outTex.protectTexture,
+            outPage.burnSeed,
+            outCue.burnAmount,
+            outCue.edgeBurnAmount
+          );
+          lastOutgoingPageKey = outKey;
+        }
+      }
+    } else if (lastOutgoingPageKey !== '') {
+      scene.setOutgoingPageState(null, null, 0, 0, 0);
+      lastOutgoingPageKey = '';
+    }
+
     const underKey = `${nextPage.trackId}-${nextPage.pageIndex}-${widthPx}-${heightPx}-${viewportWidth}-${pageRenderer.fontsFailed}`;
     if (underKey !== lastUnderPageKey || lastPageIndex !== pageIndex) {
       const underTex = pageRenderer.renderUnderSheet(
@@ -604,9 +680,10 @@ async function bootstrap(): Promise<void> {
     scene.setTurtleUv(turtleUv.u, turtleUv.v);
 
     const audioEnergy = reducedMotion || audio.isPaused() ? 0 : audio.getAudioEnergy();
-    scene.update(cueState, audioEnergy, dt, currentTime, reducedMotion);
+    // Use monotonic wall-clock time for ambient dust/dapple motion so even cover feels gently alive
+    const fxTimeSec = audio.isPaused() ? nowMs / 1000 : currentTime;
+    scene.update(cueState, audioEnergy, dt, fxTimeSec, reducedMotion);
 
-    // Keep scrubber synced smoothly while playing
     if (!audio.isPaused()) {
       controls.setTime(currentTime, audio.getDuration());
       transcriptDrawer.updateTime(currentTime);
@@ -629,7 +706,9 @@ async function bootstrap(): Promise<void> {
 
     renderFrame(false);
 
+    const ambientAlive = !reducedMotion && scene.getQualityTier() !== 'low';
     const stillActive =
+      ambientAlive ||
       !audio.isPaused() ||
       performance.now() < wakeUntilMs;
 
@@ -644,15 +723,13 @@ async function bootstrap(): Promise<void> {
     rafId = requestAnimationFrame(tick);
   }
 
-  // Wake gently on pointer motion for subtle eased parallax
   const onPointerActivity = (): void => {
-    if (!reducedMotion && mode === 'playing') {
+    if (!reducedMotion) {
       wake(1200);
     }
   };
   window.addEventListener('pointermove', onPointerActivity, { passive: true });
 
-  // Resize & orientation preservation
   const handleResize = (): void => {
     viewportWidth = window.innerWidth;
     viewportHeight = window.innerHeight;
@@ -660,20 +737,19 @@ async function bootstrap(): Promise<void> {
     scene.resize(viewportWidth, viewportHeight);
     lastPageIndex = -1;
     lastUnderPageKey = '';
+    lastOutgoingPageKey = '';
     wake(600);
     renderFrame(true);
   };
   window.addEventListener('resize', handleResize);
   window.addEventListener('orientationchange', handleResize);
 
-  // React to OS reduced-motion preference changes
   const reducedMotionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
   const handleMqChange = (e: MediaQueryListEvent): void => {
     setReducedMotion(e.matches);
   };
   reducedMotionMq.addEventListener('change', handleMqChange);
 
-  // Clean visibility sync on tab restore
   const handleVisibility = (): void => {
     if (document.visibilityState === 'visible') {
       const t = audio.getTime();
@@ -685,19 +761,21 @@ async function bootstrap(): Promise<void> {
   };
   document.addEventListener('visibilitychange', handleVisibility);
 
-  // Non-visual inspection handle for automated Playwright verification
+  // Inspection handle for automated Playwright verification
   window.__DEAR_ANYONE_DEBUG__ = {
     openTrack: async (targetTrackId: TrackId, timeSec = 0, autoPlay = false) => {
+      controls.finishBoot(true);
       trackId = targetTrackId;
       mode = 'playing';
       endedPromptVisible = false;
       controls.hideEndedPrompt();
-      controls.setMode('playing');
+      controls.setMode('playing', true);
       controls.setTrack(trackId);
       transcriptDrawer.setPlayingTrack(trackId);
       transcriptDrawer.setDisplayedTrack(trackId);
       lastPageIndex = -1;
       lastUnderPageKey = '';
+      lastOutgoingPageKey = '';
       await audio.loadTrack(TRACKS[trackId], false);
       scene.triggerCoverTransition('open', true);
       audio.seek(timeSec);
@@ -712,11 +790,12 @@ async function bootstrap(): Promise<void> {
       wake(300);
     },
     returnToCover: () => {
+      controls.finishBoot(true);
       audio.pause();
       mode = 'cover';
       endedPromptVisible = false;
       controls.hideEndedPrompt();
-      controls.setMode('cover');
+      controls.setMode('cover', true);
       transcriptDrawer.setOpen(false);
       controls.setTranscriptOpen(false);
       scene.triggerCoverTransition('close', true);
@@ -749,11 +828,17 @@ async function bootstrap(): Promise<void> {
       pageRenderer.setForceFontFallback(failed);
       lastPageIndex = -1;
       lastUnderPageKey = '';
+      lastOutgoingPageKey = '';
+      renderFrame(true);
+    },
+    finishBootImmediate: () => {
+      controls.finishBoot(true);
       renderFrame(true);
     },
     getState: () => {
       const t = audio.getTime() || lastTimeSec;
       const { cueState, pageIndex } = getCurrentCueState(t);
+      const displayInfo = scene.getDisplayInfo();
       return {
         mode,
         trackId,
@@ -772,6 +857,13 @@ async function bootstrap(): Promise<void> {
         discrepancyCount:
           transcripts.track1.discrepancies.length + transcripts.track2.discrepancies.length,
         fontsFailed: pageRenderer.fontsFailed,
+        isHdrActive: displayInfo.isHdr,
+        colorGamut: displayInfo.colorGamut,
+        renderWidth: displayInfo.renderWidth,
+        renderHeight: displayInfo.renderHeight,
+        turtleCardVisible: scene.isTurtleCardVisible(),
+        pageTurnOutProgress: cueState.pageTurnOutProgress,
+        turtleLift: cueState.turtleLift,
       };
     },
   };
