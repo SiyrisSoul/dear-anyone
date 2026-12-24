@@ -1,5 +1,7 @@
 import type { LyricPage, TrackTranscript } from '../types';
 
+const SHORT_TURN = .24;
+
 /**
  * Keep stanza timing and transcript indices intact. Only split between phrases,
  * measuring again after a split because an opening title only belongs to page 1.
@@ -17,7 +19,16 @@ export function readingPages(
       return;
     }
 
-    const pivot = Math.ceil(lines.length / 2);
+    // A short landscape page can break the stanza on either side of
+    // its midpoint. Prefer a real breath over a cut inside one phrase.
+    let pivot = Math.ceil(lines.length / 2);
+    const gapAt = (at: number) => lines[at].start_s - lines[at - 1].end_s;
+    if (lines.length >= 4 && gapAt(pivot) < SHORT_TURN) {
+      const alternate = [pivot - 1, pivot + 1]
+        .filter(i => i >= 2 && i <= lines.length - 2 && gapAt(i) >= SHORT_TURN)
+        .sort((a, b) => gapAt(b) - gapAt(a))[0];
+      if (alternate) pivot = alternate;
+    }
     const before = lines[pivot - 1];
     const after = lines[pivot];
     const at = (before.end_s + after.start_s) / 2;
@@ -36,7 +47,7 @@ export function readingPages(
     const prev = pages[i - 1];
     const next = pages[i];
     const gap = next.start_s - prev.end_s;
-    if (gap < 0.40) {
+    if (gap < SHORT_TURN) {
       // A match cut on the phrase boundary, with the new leaf still settling.
       // No full sheet crosses a word during a nearly continuous vocal.
       next.settleOnly = true;

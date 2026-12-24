@@ -8,7 +8,7 @@ import {
   resetTimingCalibration,
   saveTimingCalibration,
 } from './data/timingOverrides.ts';
-import { TRACK_LIST, TRACKS } from './data/tracks.ts';
+import { listeningEdition, TRACK_LIST, TRACKS } from './data/tracks.ts';
 import { layInk } from './director/InkDirector';
 import { computeCueState } from './director/CueDirector.ts';
 import {
@@ -67,13 +67,15 @@ async function fetchTrackData(trackId: TrackId): Promise<TrackTranscript> {
 async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app');
   if (!appEl) return;
+  const { recordings, firstTrack, cue, label } = listeningEdition(window.location.search);
 
   // Check WebGL2 upfront so fallback path doesn't wait unnecessarily
   if (!JournalScene.isWebGL2Supported()) {
     const [rawT1, rawT2] = await Promise.all([fetchTrackData('track1'), fetchTrackData('track2')]);
     const cal = loadTimingCalibration();
     new FallbackView(appEl, {
-      tracks: TRACK_LIST,
+      tracks: [recordings.track1, recordings.track2],
+      firstTrack, cue,
       transcripts: {
         track1: applyTimingCalibration(rawT1, cal),
         track2: applyTimingCalibration(rawT2, cal),
@@ -84,7 +86,7 @@ async function bootstrap(): Promise<void> {
 
   // App state
   let mode: AppMode = 'cover';
-  let trackId: TrackId = 'track1';
+  let trackId: TrackId = firstTrack;
   let playBoth = true;
   let reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const qualityTier: QualityTier = detectInitialQualityTier();
@@ -166,6 +168,7 @@ async function bootstrap(): Promise<void> {
   // Controls & Boot Curtain mounted right away for an immediate cinematic loading screen
   const controls = new Controls(appEl, {
     tracks: TRACK_LIST,
+    openingLabel: label,
     volumeControlSupported: audio.canControlVolume(),
     callbacks: {
       onOpenJournal: () => {
@@ -354,11 +357,11 @@ async function bootstrap(): Promise<void> {
 
   controls.setBootProgress(.74);
 
-  // Wait for bundled local fonts (gracefully bounded to 2.5s) + track1 metadata
+  // Wait for bundled local fonts (gracefully bounded to 2.5s) and the selected recording
   await Promise.all([
     scene.ready(),
     pageRenderer.ensureFontsLoaded(2500),
-    audio.loadTrack(TRACKS[trackId], false),
+    audio.loadTrack(recordings[trackId], false),
   ]);
 
   // The camera, glyph layout and page turns share one measured film gate.
@@ -398,10 +401,15 @@ async function bootstrap(): Promise<void> {
   controls.setTrack(trackId);
   controls.setMode(mode, true);
   controls.setVolume(audio.getVolume(), audio.isMuted());
-  controls.setTime(0, TRACKS[trackId].durationSec);
+  controls.setTime(cue, TRACKS[trackId].durationSec);
   transcriptDrawer.setReducedMotion(reducedMotion);
   fitSheets();
-  syncCalibrationReadout(0);
+  if (cue) {
+    transcriptDrawer.setPlayingTrack(trackId);
+    transcriptDrawer.setDisplayedTrack(trackId);
+    audio.seek(cue);
+  }
+  syncCalibrationReadout(cue);
 
   controls.setBootProgress(1, 'Journal ready');
   const curtain = appEl.querySelector<HTMLElement>('.boot-curtain')!;
@@ -507,7 +515,7 @@ async function bootstrap(): Promise<void> {
       lastPageIndex = -1;
       lastUnderPageKey = '';
       lastOutgoingPageKey = '';
-      await audio.loadTrack(TRACKS[trackId], autoPlay);
+      await audio.loadTrack(recordings[trackId], autoPlay);
     }
 
     scene.triggerCoverTransition('open', reducedMotion);
@@ -536,7 +544,7 @@ async function bootstrap(): Promise<void> {
       lastPageIndex = -1;
       lastUnderPageKey = '';
       lastOutgoingPageKey = '';
-      await audio.loadTrack(TRACKS[trackId], false);
+      await audio.loadTrack(recordings[trackId], false);
     }
 
     if (wasCover) {
@@ -573,7 +581,7 @@ async function bootstrap(): Promise<void> {
     lastUnderPageKey = '';
     lastOutgoingPageKey = '';
 
-    await audio.loadTrack(TRACKS[trackId], false);
+    await audio.loadTrack(recordings[trackId], false);
     audio.seek(startTimeSec);
     controls.setTime(startTimeSec, audio.getDuration());
     transcriptDrawer.updateTime(startTimeSec);
@@ -697,7 +705,7 @@ async function bootstrap(): Promise<void> {
         if (texResult.updated || outKey !== lastOutgoingPageKey) {
           const outCue = computeCueState(
             trackId,
-            Math.max(outPage.displayStart_s, outPage.displayEnd_s - 0.1),
+            Math.max(outPage.displayStart_s, outPage.displayEnd_s - .001),
             outPage,
             0,
             reducedMotion
@@ -755,7 +763,7 @@ async function bootstrap(): Promise<void> {
       atmosphereTime += dt * Math.max(0, 1 - idle / restTime());
     }
     const study = keepsake.update(
-      mode === 'playing' && !transcriptDrawer.isOpen() && cueState.turtleCardVisibility > .98,
+      mode === 'playing' && !transcriptDrawer.isOpen() && cueState.turtleCardVisibility * scene.coverOpenMask > .98,
       audio.isPaused(),
     );
     scene.setLyricsInset(transcriptDrawer.getDeskInset(), reducedMotion);
@@ -865,7 +873,7 @@ async function bootstrap(): Promise<void> {
       lastPageIndex = -1;
       lastUnderPageKey = '';
       lastOutgoingPageKey = '';
-      await audio.loadTrack(TRACKS[trackId], false);
+      await audio.loadTrack(recordings[trackId], false);
       scene.triggerCoverTransition('open', true);
       audio.seek(timeSec);
       controls.setTime(timeSec, TRACKS[trackId].durationSec);

@@ -33,6 +33,24 @@ const screens = [
 ];
 
 describe('journal typesetting', () => {
+  it('turns both short breaths in Track I and keeps the glass cut in Track II', () => {
+    for (const maxLines of [4, 12]) {
+      const [song, reply] = tracks.map(t => readingPages(t, p => p.lines.length <= maxLines));
+      expect(song.pages.filter(p => p.settleOnly)).toHaveLength(0);
+      expect(reply.pages.filter(p => p.settleOnly).map(p => p.start_s)).toEqual([174.996]);
+      for (const onset of [105.911, 158.329]) {
+        const sheet = song.pages.find(p => p.start_s === onset)!;
+        const prev = song.pages[sheet.pageIndex - 1];
+        expect(sheet.displayStart_s).toBeGreaterThan(prev.end_s);
+        const motion = (t: number) => computeCueState('track1', t, sheet, 0, false).pageTurnOutProgress;
+        expect(motion(sheet.displayStart_s)).toBe(0);
+        expect(motion(onset - .11)).toBeGreaterThan(.13);
+        expect(motion(onset - .11)).toBeLessThan(.85);
+        expect(motion(onset)).toBeGreaterThan(.93);
+      }
+    }
+  });
+
   it('keeps the two hands distinct and stable as the same words recur', () => {
     const [first, reply] = tracks;
     for (const track of tracks) {

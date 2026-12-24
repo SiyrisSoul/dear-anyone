@@ -42,7 +42,11 @@ function computePageTurnOut(
   // A short intake of breath gets a quicker turn. Preserve the full sweep
   // on longer instrumental rests and leave the first sung word in view.
   const lead = Math.max(0, page.start_s - page.displayStart_s);
-  const turnDuration = page.lines.length ? Math.min(TURN_DURATION_S, Math.max(0.25, lead / 0.70)) : TURN_DURATION_S;
+  // A brisk turn for a quarter-second breath. Clear the new line before
+  // the next entrance without cutting off the previous highlight.
+  const turnDuration = page.lines.length
+    ? Math.min(TURN_DURATION_S, Math.max(.25, lead / (lead < .35 ? .86 : .70)))
+    : TURN_DURATION_S;
   const pageTurnOutProgress = smoothstep(
     page.displayStart_s,
     page.displayStart_s + turnDuration,

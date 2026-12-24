@@ -626,6 +626,10 @@ export class JournalScene {
     return { x: edge - width * .5, y: bottom + 10 - height * .5, width, height };
   }
 
+  get coverOpenMask(): number {
+    return THREE.MathUtils.smoothstep(this.coverTurnProgress, .35, .85);
+  }
+
   public isTurtleCardVisible(): boolean {
     return this.turtleCard.group.visible;
   }
@@ -1019,7 +1023,13 @@ export class JournalScene {
     activeU.uPreviousMask.value = outU.uProtectTex.value;
     activeU.uPreviousBurn.value.set(hasOutgoing ? outU.uBurn.value : 0,
       outU.uEdgeBurn.value, outU.uBurnSeed.value, this.previousEmber);
-    activeU.uBurn.value = cueState.burnAmount;
+    // The outgoing sheet holds the next one flat. As it lifts, the hot
+    // edge lights the stock beneath it. Let that edge unfurl only once
+    // exposed, so its curled geometry cannot poke through the old page.
+    const transfer = hasOutgoing && outU.uBurn.value > .001
+      ? THREE.MathUtils.smoothstep(turnOutProg, .026, .45) : 1;
+    const heat = cueState.burnAmount * transfer;
+    activeU.uBurn.value = heat;
     activeU.uEdgeBurn.value = cueState.edgeBurnAmount;
     activeU.uEmberIntensity.value = effEmber;
     activeU.uTime.value = effTime;
@@ -1055,7 +1065,7 @@ export class JournalScene {
     outU.uTurtleVis.value = 0.0;
 
     // Under-sheet N+1 visible beneath active page's burnt cutouts
-    underU.uBurn.value = cueState.burnAmount;
+    underU.uBurn.value = heat;
     underU.uEdgeBurn.value = cueState.edgeBurnAmount;
     underU.uTurnProgress.value = 0.0;
     underU.uIncomingTurnShadow.value = activeU.uIncomingTurnShadow.value;
@@ -1075,7 +1085,7 @@ export class JournalScene {
     );
 
     // 5. Update 1:1 green Teeny Turtle & keep its contact shadow/caustics synced to pos offset
-    const coverOpenMask = THREE.MathUtils.smoothstep(this.coverTurnProgress, 0.35, 0.85);
+    const coverOpenMask = this.coverOpenMask;
     const turtleVis = cueState.turtleVisibility * coverOpenMask;
     activeU.uTurtleVis.value = turtleVis;
 
@@ -1108,9 +1118,11 @@ export class JournalScene {
       reducedMotion,
       beamAngle,
     );
-    const alight = fxScale * THREE.MathUtils.smoothstep(cueState.burnAmount, .022, .103);
-    this.smoke.update(effTime, effSmoke * alight, cueState.lightShaftWarmth);
-    this.embers.update(effTime, effEmber * alight, this.renderer.getPixelRatio());
+    const alight = THREE.MathUtils.smoothstep(heat, .022, .103);
+    const fading = hasOutgoing ? this.previousEmber * THREE.MathUtils.smoothstep(outU.uBurn.value, .022, .103)
+      * (1 - THREE.MathUtils.smoothstep(turnOutProg, .17, .65)) : 0;
+    this.smoke.update(effTime, fxScale * Math.max(effSmoke * alight, fading * .9), cueState.lightShaftWarmth);
+    this.embers.update(effTime, fxScale * Math.max(effEmber * alight, fading), this.renderer.getPixelRatio());
 
     // Subtle bloom intensity pulse tied to active embers (never blooms dark ink or lyrics)
     this.lastBloomStrength = 0.34 + effEmber * 0.24 + turtleVis * 0.06;

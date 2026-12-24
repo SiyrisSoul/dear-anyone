@@ -8,6 +8,12 @@ The opening shot starts on the drop of ink. Tap, press Space, Enter, Escape or T
 
 In the second song, tap the card to read it once it has appeared. Tap the turtle to look at it up close. The magnifier switches views, and moving the pointer or dragging changes the viewing angle. Playback continues unless you pause it. Use **Escape** or the close button to return to the journal.
 
+## Track II listening comparison
+
+Open [the edited refrain](https://dear-anyone.vercel.app/?audition=reply) or [the original](https://dear-anyone.vercel.app/?audition=original) and press the main button to listen from 03:04. Select either song title to start that song from the beginning. The ordinary journal and static edition use the original album.
+
+The alternate file uses the existing vocal take isolated from the master. Pitch, formants and level change over the eight lines from 03:09, leaving the upper harmony in the handoff. The music bed comes from the original stereo mix. Run `node scripts/verify-reply.mjs` with FFmpeg to compare the encoded frames and both decoded channels outside 03:09.241–03:35.663.
+
 ## Development
 
 ```sh
@@ -49,6 +55,7 @@ The player checks delay the full-resolution artwork and confirm the illustrated 
 - `src/scene/Framing.ts` and `src/canvas/fitPage.ts` share the physical writing area, accounting for aspect ratio, safe areas, and the player. A measured handwriting layout leaves space for keepsakes. `src/canvas/handwriting.ts` chooses a hand for each voice. Pressure, slant, spacing, connections and letterforms follow the phrase and the duration of the words. The transcript shares those choices.
 - `src/director/CueDirector.ts` derives each sheet's burn, turn, lighting and prop movement from the playhead. A full curl fits the gap before each phrase. For closely spaced vocals only the corner moves as the new sheet settles. Lighting shifts from cool window light to amber through the second song's change of voice. The paper and ink are cached. Shader uniforms advance the chisel marker and let its pigment dry without repainting the whole page.
 - `src/director/InkDirector.ts` times the writing of each row, including the instrumental opening and the two spoken replies. `CameraBeats.ts` derives the shot from the same playhead so a seek lands at the right framing.
+- `src/scene/shaders/burnSource.glsl.ts` locates the hot edge for each smoke ribbon and ember, using the same page geometry, grain and heat field as the burning sheet. Unsung lines slow the entire front until the words are clear.
 - `src/scene/WindowLight.ts` projects one moving shadow onto the desk, pens and leaves. The window narrows over the first line only after the preceding voice has finished. Reduced motion leaves the light steady.
 - `src/scene/` builds the journal, binding, pens, turtle and card as Three.js geometry. A half-float render target allows selective bloom when supported. The renderer uses a direct path at the lowest tier. The operating system's motion preference is honored on launch. A paused scene settles and stops drawing until the next interaction. The first frame in `public/media/first-light.webp` is a square capture from the opening camera using the bundled artwork. The smaller poster in `arrival.webp` uses the same center crop. The HTML contains a tiny preview and the stylesheet so the shot can start before the external images arrive. The WebGL board and desk use bundled previews until the full textures load. The final display transform is sRGB on both standard and wide-gamut screens. The lens uses scene depth when available. The previous leaf settles on the open cover with the ink visible through its back.
 - `src/canvas/PageTextureRenderer.ts` writes the upcoming leaf one line at a time during the final two seconds of each page. The uploaded ink becomes the outgoing sheet on the turn. A seek can finish the new page synchronously, including an interrupted or reversed turn.

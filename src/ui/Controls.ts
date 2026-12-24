@@ -26,6 +26,7 @@ export interface ControlsCallbacks {
 export interface ControlsOptions {
   tracks: TrackMeta[];
   volumeControlSupported: boolean;
+  openingLabel: string;
   callbacks: ControlsCallbacks;
 }
 
@@ -176,8 +177,8 @@ export class Controls {
       <span class="sr-only">A journal in two songs</span>
       <div class="cover-margin">
         <span class="cover-clip" aria-hidden="true"></span>
-        <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="Open journal" aria-keyshortcuts="Space K">
-          ${ICONS.play}<span>Open journal</span>
+        <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="${options.openingLabel}" aria-keyshortcuts="Space K">
+          ${ICONS.play}<span>${options.openingLabel}</span>
         </button>
         ${this.tracks.map(trackLink).join('')}
         <button type="button" class="cover-subtle-link" data-action="open-transcript" title="Transcript (T)"
@@ -924,6 +925,10 @@ export class Controls {
     const focus = !immediate && this.rootEl.contains(active);
     if (focus && active instanceof HTMLElement) active.blur();
     this.mode = mode;
+    if (mode === 'playing' && this.openJournalBtn.getAttribute('aria-label') !== 'Open journal') {
+      this.openJournalBtn.setAttribute('aria-label', 'Open journal');
+      this.openJournalBtn.querySelector('span')!.textContent = 'Open journal';
+    }
     this.syncModeUI(immediate);
     if (focus) (mode === 'cover' ? this.openJournalBtn : this.playPauseBtn).focus({ preventScroll: true });
   }

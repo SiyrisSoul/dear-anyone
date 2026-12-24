@@ -4,6 +4,8 @@ import type { TrackId, TrackMeta, TrackTranscript } from '../types.ts';
 
 export interface FallbackViewOptions {
   tracks: TrackMeta[];
+  firstTrack: TrackId;
+  cue: number;
   transcripts: Record<TrackId, TrackTranscript>;
 }
 
@@ -25,7 +27,7 @@ export class FallbackView {
   constructor(container: HTMLElement, options: FallbackViewOptions) {
     this.tracks = options.tracks;
     this.transcripts = options.transcripts;
-    this.activeTrackId = this.tracks[0]?.id ?? 'track1';
+    this.activeTrackId = options.firstTrack;
 
     this.rootEl = document.createElement('main');
     this.rootEl.className = 'fallback-view';
@@ -76,6 +78,7 @@ export class FallbackView {
     container.replaceChildren(this.rootEl);
     this.selectTrack(this.activeTrackId, false);
     this.bindEvents();
+    if (options.cue) this.audioEl.currentTime = options.cue;
   }
 
   private bindEvents(): void {

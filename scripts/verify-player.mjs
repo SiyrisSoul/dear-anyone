@@ -369,6 +369,47 @@ async function endings(browser, url) {
   console.log('PASS actual song endings, blocked autostart, recovery, replay and final framing');
 }
 
+async function audition(browser, url) {
+  for (const take of ['reply', 'original']) {
+    const reply = take === 'reply';
+    const page = await browser.newPage({
+      viewport: reply ? { width: 320, height: 568 } : { width: 1280, height: 800 },
+      isMobile: reply, hasTouch: reply, reducedMotion: reply ? 'no-preference' : 'reduce',
+    });
+    const files = new Set();
+    page.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith('.mp3')) files.add(path);
+    });
+    await visit(page, new URL('?audition=' + take, url).href);
+    const cover = await state(page);
+    assert.ok(cover.trackId === 'track2' && cover.mode === 'cover' && cover.paused);
+    const play = action(page, 'open-journal');
+    assert.equal(await play.innerText().then(s => s.toLowerCase()), reply ? 'hear edit' : 'hear original');
+    if (reply) {
+      await play.tap();
+      assert.ok(await page.locator('.keepsake-card').isHidden(), 'No lens hovering over a closed journal');
+    } else await page.keyboard.press('k');
+    await playing(page, 'track2');
+    await page.waitForFunction(() => window.__DEAR_ANYONE_DEBUG__.getState().time > 184.15);
+    await page.locator('.keepsake-card').waitFor({ state: 'visible' });
+    const cue = await state(page);
+    assert.ok(cue.time < 188, 'Both auditions cue before the first edited word');
+    assert.deepEqual([...files], ['/media/Tell-Me-Something-Specific' + (reply ? '-Reply' : '') + '.mp3']);
+    if (await action(page, 'return-cover').isVisible()) await action(page, 'return-cover').click();
+    else {
+      await action(page, 'toggle-track-popover').click();
+      await action(page, 'picker-cover').click();
+    }
+    assert.equal(await play.getAttribute('aria-label'), 'Open journal');
+    await page.locator('[data-cover-track="track2"]').click();
+    await playing(page, 'track2');
+    assert.ok((await state(page)).time < 4, 'The full recording remains accessible from the title');
+    await page.close();
+  }
+  console.log('PASS both Track II comparison links, cue, recording and full replay');
+}
+
 async function fallback(browser, url) {
   const options = { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true };
   const page = await browser.newPage(options);
@@ -385,6 +426,11 @@ async function fallback(browser, url) {
   await page.locator('.fallback-line').nth(3).tap();
   await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 1);
   assert.ok(await page.locator('.fallback-view').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.goto(new URL('?audition=reply', url).href);
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('audio');
+    return audio?.readyState && audio.currentTime >= 183.9 && audio.currentSrc.endsWith('-Reply.mp3');
+  });
   await page.close();
   const staticPage = await browser.newPage({ ...options, javaScriptEnabled: false });
   monitor(staticPage);
@@ -410,6 +456,7 @@ try {
   await touch(browser, url);
   await endings(browser, url);
   await fallback(browser, url);
+  await audition(browser, url);
   assert.deepEqual(errors, [], 'Browser errors: ' + errors.join('\n'));
 } finally {
   await browser?.close();

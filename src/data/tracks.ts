@@ -30,3 +30,23 @@ export const TRACKS: Record<TrackId, TrackMeta> = {
 };
 
 export const TRACK_LIST: TrackMeta[] = [TRACKS.track1, TRACKS.track2];
+
+/** The two audition links give the same five seconds of lead-in.
+ * Keep the album master and its immutable URL untouched for normal visits.
+ */
+export function listeningEdition(search: string) {
+  const selection = new URLSearchParams(search).get('audition');
+  const reply = selection === 'reply';
+  const audition = reply || selection === 'original';
+  const recordings = reply ? {
+    ...TRACKS,
+    track2: { ...TRACKS.track2, audioUrl: '/media/Tell-Me-Something-Specific-Reply.mp3' },
+  } : TRACKS;
+  const firstTrack: TrackId = audition ? 'track2' : 'track1';
+  return {
+    recordings,
+    firstTrack,
+    cue: audition ? 184 : 0,
+    label: audition ? reply ? 'Hear edit' : 'Hear original' : 'Open journal',
+  };
+}
