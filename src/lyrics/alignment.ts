@@ -252,6 +252,8 @@ function tagLineAnchors(trackId: TrackId, line: LyricLine): void {
     }
   }
 
+  if (normalizedLine.includes('little bit of glass')) line.glassCloseUp = true;
+
   if (normalizedLine.includes('glass turtle')) {
     for (const word of line.words) {
       const bare = stripWordPunct(word.text);

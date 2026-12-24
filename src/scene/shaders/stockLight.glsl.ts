@@ -26,6 +26,15 @@ vec3 stockLight(vec2 uv, vec3 albedo, sampler2D protection, vec4 burn) {
   vec3 lightDir3 = safeNormalize(vec3(beamAxis.x * 0.68 + 0.22, beamAxis.y * 0.62 + 0.20, 0.62), vec3(0.5, 0.4, 0.7));
   float ndl = max(dot(N, lightDir3), 0.0);
 
+  // Wood bounce through the opening, modulated by the same branches that
+  // cross the facing page. Keep the lower sheet in shade under the lip.
+  float shade = branchShadow(vWorldPos);
+  vec2 toDesk = vec2(1. - uv.x,uv.y);
+  float pool = exp(-7.1 * dot(toDesk,toDesk)) * smoothstep(.01,.19,length(toDesk));
+  ambientCol += vec3(.24,.137,.074) * (.38 + .62 * pool);
+  ambientCol *= 1. - .46 * shade;
+  shaftMask *= 1. - .77 * shade;
+
   // Subtle drop occlusion from the sheet sitting above this one
   float gutterAO = mix(0.26, 1.0, smoothstep(0.0, 0.16, uv.x));
   vec3 lighting = (ambientCol * (0.62 + 0.42 * ndl) + amberBeam * shaftMask * (0.48 + 0.52 * ndl)) * gutterAO;
@@ -49,7 +58,14 @@ vec3 stockLight(vec2 uv, vec3 albedo, sampler2D protection, vec4 burn) {
     // Warm tiny bounce glow from active orange ember seam right under the lip
     if (burn.w > 0.005) {
       float lipBounce = exp(-pow(abs(dDirect - 0.018) / 0.034, 2.0)) * burn.w;
-      lighting += vec3(0.95, 0.42, 0.08) * lipBounce * 0.48;
+      float flicker = vnoise(uv * 36. + vec2(3.5, uTime * .59));
+      vec3 reflected = vec3(1.27, .34, .036) * (.41 + flicker) * burn.w;
+      lighting += reflected * (.71 * lipBounce + .33 * exp(-10. * abs(dDirect)));
+
+      // A few scorched cotton flecks settle where the fire has passed.
+      float soot = smoothstep(.805,.977,vnoise(uv * 192. + burn.z));
+      float patchiness = smoothstep(.48,.76,vnoise(uv * 34. - burn.z));
+      albedo *= 1. - .62 * patchiness * soot * smoothstep(.01,.065,dDirect);
     }
   }
 

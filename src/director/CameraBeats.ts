@@ -2,9 +2,9 @@ import { MathUtils } from 'three';
 import type { CueState, LyricPage } from '../types';
 
 /** Cut with the new leaf, including when the previous stanza wraps on a
- * narrow page. The first word of the glass line starts at 174.996 s. */
+ * narrow page or the listener has adjusted the lyric timing. */
 export function isGlassDetail(page: LyricPage) {
-  return page.trackId === 'track2' && Math.abs(page.start_s - 174.996) < .15;
+  return page.trackId === 'track2' && page.lines[0]?.glassCloseUp === true;
 }
 
 /** Physical lens moves, independent of the listener's subtle parallax.
@@ -60,13 +60,14 @@ export function cameraBeat(cue: CueState, heightScale: number, widthInPages: num
   const glass = hold(152, 158.9, 161, 170);
   // Draw attention to the polished surface on "a little bit of glass".
   // Hold the sung lines in the frame throughout this move.
-  const detail = cue.glassDetail ? (1 - ease(176.97, 179.95)) : 0;
+  const glassEase = (from: number, to: number) => MathUtils.smootherstep(cue.pageTime, from, to);
+  const detail = cue.glassDetail ? 1 - glassEase(1.974, 4.954) : 0;
   const voice = hold(239.1, 243.9, 245.59, 252.25);
   const echo = plea + voice;
   const answer = ease(269.2, 283.4);
   return {
     angle: .116 * message - .172 * chorus + .096 * place - .094 * echo + .124 * vow - .178 * detail,
-    focus: cue.glassDetail ? hold(175.23, 176.43, 177.12, 178.95) : 0,
+    focus: cue.glassDetail ? glassEase(.234, 1.434) * (1 - glassEase(2.124, 3.954)) : 0,
     approach: message * (.072 + .169 * wide) + chorus * .036 + place * (.071 + .145 * wide) +
       vow * (.065 + wide * .086) + (.35 + .13 * wide) * detail + (.087 + wide * .147) * plea
       + title * (.21 + .45 * wide) - .045 * glass + voice * .048 + answer * (.092 + wide * (.093 + tall * .042)),

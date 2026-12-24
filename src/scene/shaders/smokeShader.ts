@@ -1,6 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { burnSource, BURN_SOURCE_GLSL } from './burnSource.glsl';
 
 const SMOKE_VERTEX_SHADER = /* glsl */ `
+${BURN_SOURCE_GLSL}
+attribute float aAngle;
 varying vec2 vUv;
 varying float vSeed;
 attribute float aSeed;
@@ -8,7 +12,7 @@ attribute float aSeed;
 void main() {
   vUv = uv;
   vSeed = aSeed;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position + charSource(aAngle), 1.0);
 }
 `;
 
@@ -84,9 +88,9 @@ void main() {
 `;
 
 export interface SmokeSystem {
-  group: THREE.Group;
+  mesh: THREE.Mesh;
   setHdrPipeline: (enabled: boolean) => void;
-  update: (timeSec: number, smokeIntensity: number, burnAmount: number, warmth: number) => void;
+  update: (timeSec: number, smokeIntensity: number, warmth: number) => void;
   dispose: () => void;
 }
 
@@ -95,10 +99,7 @@ export interface SmokeSystem {
  * Uses 8 soft layered shader quads with depthWrite: false, matching the delicate ribbon
  * rising along the right margin of I-Wrote-You-Here-Instead.jpg.
  */
-export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCount = 8): SmokeSystem {
-  const group = new THREE.Group();
-  group.name = 'burn-smoke-wisps';
-  group.renderOrder = 12;
+export function createSmokeSystem(leaf: THREE.ShaderMaterial, wispCount = 8): SmokeSystem {
 
   const material = new THREE.ShaderMaterial({
     vertexShader: SMOKE_VERTEX_SHADER,
@@ -106,7 +107,9 @@ export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCou
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
     uniforms: {
+      ...burnSource(leaf),
       uTime: { value: 0 },
       uOpacity: { value: 0 },
       uWarmth: { value: 0.75 },
@@ -114,8 +117,7 @@ export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCou
     },
   });
 
-  const meshes: THREE.Mesh[] = [];
-  const seeds: number[] = [];
+  const ribbons: THREE.PlaneGeometry[] = [];
 
   for (let i = 0; i < wispCount; i++) {
     const t = wispCount > 1 ? i / (wispCount - 1) : 0.5;
@@ -127,61 +129,40 @@ export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCou
     const seedVal = 0.17 + i * 0.31;
     const seedArr = new Float32Array(geom.attributes.position.count).fill(seedVal);
     geom.setAttribute('aSeed', new THREE.BufferAttribute(seedArr, 1));
-    // Shift anchor to bottom center so wisps rise from the exact charred seam
-    geom.translate(0, height * 0.46, 0);
-
-    const mesh = new THREE.Mesh(geom, material);
-    mesh.position.set(
-      pageWidth * (0.28 + t * 0.21),
-      -pageHeight * (0.42 - t * 0.22),
-      0.16 + (i % 3) * 0.035,
-    );
-    mesh.rotation.z = -0.06 + (i % 2 === 0 ? 0.04 : -0.04);
-    mesh.rotation.x = 0.08;
-    group.add(mesh);
-    meshes.push(mesh);
-    seeds.push(seedVal);
+    geom.setAttribute('aAngle', new THREE.BufferAttribute(new Float32Array(4).fill(.13 + t * 1.34), 1));
+    geom.translate(0, height * .46, 0);
+    geom.rotateZ(-.06 + (i % 2 === 0 ? .04 : -.04));
+    geom.rotateX(.17);
+    ribbons.push(geom);
   }
 
-  group.visible = false;
+  const mesh = new THREE.Mesh(mergeGeometries(ribbons), material);
+  for (const ribbon of ribbons) ribbon.dispose();
+  mesh.name = 'burn-smoke-wisps';
+  mesh.renderOrder = 12;
+  mesh.frustumCulled = false;
+  mesh.visible = false;
 
   return {
-    group,
+    mesh,
     setHdrPipeline(enabled: boolean) {
       material.uniforms.uHdrPipeline.value = enabled ? 1.0 : 0.0;
     },
-    update(timeSec: number, smokeIntensity: number, burnAmount: number, warmth: number) {
+    update(timeSec: number, smokeIntensity: number, warmth: number) {
       if (smokeIntensity <= 0.01) {
-        group.visible = false;
+        mesh.visible = false;
         material.uniforms.uOpacity.value = 0;
         return;
       }
 
-      group.visible = true;
+      mesh.visible = true;
       material.uniforms.uTime.value = timeSec;
       // Subtle translucent veil ~0.12-0.22 max alpha so text & edge remain crystal clear
       material.uniforms.uOpacity.value = THREE.MathUtils.clamp(smokeIntensity, 0, 1) * 0.185;
       material.uniforms.uWarmth.value = warmth;
-
-      // Track the receding diagonal burn front gently across lower-right sheet
-      const progress = THREE.MathUtils.clamp(burnAmount, 0, 0.85);
-      for (let i = 0; i < meshes.length; i++) {
-        const mesh = meshes[i];
-        const t = meshes.length > 1 ? i / (meshes.length - 1) : 0.5;
-        const radius = Math.max(0, progress - 0.08) * 0.77;
-        const angle = 0.27 + t * 1.16;
-        const baseOffsetU = 0.97 - Math.cos(angle) * radius;
-        const baseOffsetV = 0.04 + Math.sin(angle) * radius;
-        const swayX = Math.sin(timeSec * 0.38 + seeds[i] * 9.0) * 0.045;
-        const swayY = Math.cos(timeSec * 0.29 + seeds[i] * 7.0) * 0.02;
-        mesh.position.x = (baseOffsetU - 0.5) * pageWidth + swayX;
-        mesh.position.y = (baseOffsetV - 0.5) * pageHeight + swayY;
-      }
     },
     dispose() {
-      for (const m of meshes) {
-        m.geometry.dispose();
-      }
+      mesh.geometry.dispose();
       material.dispose();
     },
   };

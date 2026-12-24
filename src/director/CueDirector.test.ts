@@ -29,6 +29,11 @@ function makeDummyPage(
 describe('CueDirector', () => {
   it('cuts on the glass lyric and eases out without changing the reduced-motion view', () => {
     const page = makeDummyPage('track2', 14, 174.996, 188.8);
+    page.lines = [{
+      lineIndex: 0, stanzaIndex: 0, text: 'How a little bit of glass can hold that much',
+      start_s: page.start_s, end_s: 178.99, words: [], voice: 'male', marginStyle: 'reply',
+      spacingMultiplier: 1, glassCloseUp: true,
+    }];
     const shot = (time: number, reduced = false) =>
       cameraBeat(computeCueState('track2', time, page, .4, reduced), 1, 2);
     expect(shot(175).pitch).toBeGreaterThan(.5);
@@ -37,6 +42,10 @@ describe('CueDirector', () => {
     expect(shot(180).pitch).toBe(0);
     expect(shot(176.5, true).focus).toBe(0);
     expect(shot(176.5, true).approach).toBe(0);
+    const beat = shot(176.5);
+    page.start_s += 1.25;
+    expect(shot(177.75).focus).toBeCloseTo(beat.focus);
+    expect(shot(177.75).pitch).toBeCloseTo(beat.pitch);
     const outgoing = makeDummyPage('track2', 13, 162, 174.92);
     expect(computeCueState('track2',174.91,outgoing,0,false).glassDetail).toBe(false);
   });

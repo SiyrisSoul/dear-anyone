@@ -116,7 +116,7 @@ function pageTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
 
 // Protect every unsung word. The hold clears gradually after the last vowel.
 function protection(end: number, time: number): number {
-  const t = clamp((end + 2.10 - time) / .75, 0, 1);
+  const t = clamp((end + 2.30 - time) / 1.36, 0, 1);
   return t * t * (3 - 2 * t);
 }
 
@@ -386,7 +386,7 @@ export class PageTextureRenderer {
 
     // The mask can change while the ink and paper stay perfectly still.
     const protectKey = layout.pageKey + ':' + layout.visualLines.map(l =>
-      Math.round(protection(l.end_s, trackTime) * 32)
+      Math.round(protection(l.end_s, trackTime) * 96)
     ).join('.');
     if (protectKey !== this.lastProtectKey) {
       this.drawProtectMask(this.protectCtx, layout, trackTime);
@@ -513,45 +513,43 @@ export class PageTextureRenderer {
   }
 
   /**
-   * Soft overlapping washes follow each word. Irregular falloff keeps the
-   * advancing char from tracing a rectangle around the remaining lines.
+   * Slow the whole front under the last unsung baseline. The same irregular
+   * fibre field still drives the curl, ember and shadow. A shield around
+   * individual words makes the fire trace their outlines as it passes.
    */
   private drawProtectMask(
     ctx: CanvasRenderingContext2D,
     layout: PageLayout,
     trackTime: number,
   ): void {
-    const {widthPx: w, heightPx: h, writingSlope} = layout;
+    const { widthPx, heightPx } = layout;
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, PROTECT_SIZE, PROTECT_SIZE);
-    ctx.scale(PROTECT_SIZE / w, PROTECT_SIZE / h);
-    if (writingSlope) ctx.transform(1, -writingSlope, 0, 1, 0, w * writingSlope * .5);
-
-    const wash = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    wash.addColorStop(0, '#fff');
-    wash.addColorStop(.32, 'rgba(255,255,255,.88)');
-    wash.addColorStop(.62, 'rgba(255,255,255,.38)');
-    wash.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = wash;
+    ctx.globalCompositeOperation = 'lighten';
+    ctx.scale(PROTECT_SIZE, PROTECT_SIZE);
     for (const line of layout.visualLines) {
       const strength = protection(line.end_s, trackTime);
       if (!strength) continue;
-      ctx.globalAlpha = strength;
-      const em = line.fontSize;
-      const rng = mulberry32(line.seed);
-      for (const {pen, x, width} of line.words) {
-        const count = Math.ceil(width / (1.72 * em));
-        for (let i = 0; i < count; i++) {
-          const px = x + width * (i + .5) / count;
-          const py = line.baselineY + em * (pen.offset - .30 + .21 * rng());
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.scale(em * (1.89 + .62 * rng()), em * (1.93 + .66 * rng()));
-          ctx.fillRect(-1, -1, 2, 2);
-          ctx.restore();
-        }
-      }
+      const x = (line.x + line.width + .16 * line.fontSize) / widthPx;
+      const y = (line.baselineY + .18 * line.fontSize) / heightPx;
+      // The base arrival field in burnField.glsl.ts, before fibre noise.
+      const radius = Math.hypot((.96 - x) * 1.08, (.96 - y) * .96);
+      const diagonal = (1 - x) * .72 + (1 - y) * .68;
+      const arrival = (radius * .66 + diagonal * .34) * 1.25 + .08;
+      const hold = strength * clamp((.806 - arrival) / .45, 0, 1);
+      if (!hold) continue;
+      const wash = ctx.createLinearGradient(.98, .99, .93, y);
+      const tone = (fraction: number) => {
+        const value = Math.round(255 * hold * fraction);
+        return `rgb(${value},${value},${value})`;
+      };
+      wash.addColorStop(0, '#000');
+      wash.addColorStop(.32, tone(.035));
+      wash.addColorStop(.72, tone(.46));
+      wash.addColorStop(1, tone(1));
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, 1, 1);
     }
     ctx.restore();
   }

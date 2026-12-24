@@ -33,6 +33,15 @@ describe('alignment & transcript builder', () => {
     expect(t2.lines.length).toBe(80);
   });
 
+  it('keeps the glass close-up on a single line when timing is adjusted', () => {
+    const timing = createDefaultTimingCalibration();
+    timing.track2.offsetSec = .75;
+    const pages = applyTimingCalibration(t2, timing).pages;
+    const cut = pages.filter(p => p.lines[0].glassCloseUp);
+    expect(cut).toHaveLength(1);
+    expect(cut[0].start_s).toBeCloseTo(175.746, 3);
+  });
+
   it('preserves exact line boundaries across newline-bundled punctuation tokens', () => {
     // Track 2: "...\nI" right after "back" (269.011) must NOT stretch "back..." across the pause.
     const backLine = t2.lines.find((l) => l.text.includes('those few minutes back...'));

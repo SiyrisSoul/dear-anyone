@@ -1,3 +1,4 @@
+import { WINDOW_GLSL } from './window.glsl';
 import { STOCK_LIGHT_GLSL } from './stockLight.glsl';
 import { FOLD_GLSL } from './fold.glsl';
 import { BURN_FIELD_GLSL } from './burnField.glsl';
@@ -10,6 +11,7 @@ import { BURN_FIELD_GLSL } from './burnField.glsl';
 export const UNDER_PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
 ${FOLD_GLSL}
+${WINDOW_GLSL}
 
 uniform sampler2D uUnderTex;
 uniform sampler2D uProtectTex;

@@ -440,7 +440,7 @@ export class JournalScene {
       qualityTier,
       hdrEnabled: this.useHdrPipeline,
     }, false, this.outgoingMarker);
-    for (const mat of [this.activePageMat, this.turningOutMat]) {
+    for (const mat of [this.activePageMat, this.turningOutMat, this.underPageMat]) {
       Object.assign(mat.uniforms, this.deskEnv.window.uniforms);
     }
     this.turningOutMesh = new THREE.Mesh(this.pageGeo, this.turningOutMat);
@@ -476,12 +476,12 @@ export class JournalScene {
 
     // 12. Sparse curling smoke wisps + HDR incandescent ember flecks
     const wispCount = qualityTier === 'low' ? 6 : 8;
-    this.smoke = createSmokeSystem(PAGE_WIDTH, PAGE_HEIGHT, wispCount);
+    this.smoke = createSmokeSystem(this.activePageMat, wispCount);
     this.smoke.setHdrPipeline(this.useHdrPipeline);
-    this.journalRoot.add(this.smoke.group);
+    this.journalRoot.add(this.smoke.mesh);
 
     const emberCount = qualityTier === 'ultra' ? 32 : qualityTier === 'low' ? 16 : 24;
-    this.embers = createEmberSystem(PAGE_WIDTH, PAGE_HEIGHT, emberCount);
+    this.embers = createEmberSystem(this.activePageMat, emberCount);
     this.embers.setHdrPipeline(this.useHdrPipeline);
     this.journalRoot.add(this.embers.points);
 
@@ -852,7 +852,7 @@ export class JournalScene {
     this.journalRoot.rotation.z = lerp(lerp(.062,.042,opened) + roll, .153, entry);
     this.pageStack.group.scale.y = this.binding.group.scale.y = this.activePageMesh.scale.y =
       this.underPageMesh.scale.y = this.turned.scale.y = this.coverMesh.scale.y = scaleY;
-    this.embers.points.scale.y = this.smoke.group.scale.y = scaleY;
+    this.embers.points.scale.y = this.smoke.mesh.scale.y = scaleY;
     this.deskEnv.setBookSize(scaleY, 0.30, widthInWorld);
     this.turtle.setPageScale(scaleY);
     // Keep each prop in its chosen place for a complete camera move.
@@ -1108,15 +1108,9 @@ export class JournalScene {
       reducedMotion,
       beamAngle,
     );
-    this.embers.points.position.y = this.smoke.group.position.y =
-      activeU.uReply.value ? .303 * PAGE_HEIGHT * this.framing.heightScale : 0;
-    this.smoke.update(effTime, effSmoke * fxScale, cueState.burnAmount, cueState.lightShaftWarmth);
-    this.embers.update(
-      effTime,
-      effEmber * fxScale,
-      cueState.burnAmount,
-      this.renderer.getPixelRatio(),
-    );
+    const alight = fxScale * THREE.MathUtils.smoothstep(cueState.burnAmount, .022, .103);
+    this.smoke.update(effTime, effSmoke * alight, cueState.lightShaftWarmth);
+    this.embers.update(effTime, effEmber * alight, this.renderer.getPixelRatio());
 
     // Subtle bloom intensity pulse tied to active embers (never blooms dark ink or lyrics)
     this.lastBloomStrength = 0.34 + effEmber * 0.24 + turtleVis * 0.06;

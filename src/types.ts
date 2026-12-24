@@ -78,6 +78,7 @@ export interface LyricLine {
   spacingMultiplier: number;
   isBlank?: boolean;
   preserveLine?: boolean;
+  glassCloseUp?: boolean;
 }
 
 export interface LyricPage {
@@ -213,6 +214,8 @@ export interface CueState {
   isQuietPassage: boolean;
   /** Match the angle change to the sheet boundary after layout and calibration. */
   glassDetail: boolean;
+  /** Local camera clock relative to the calibrated start of this sheet. */
+  pageTime: number;
 }
 
 export interface PageRenderParams {

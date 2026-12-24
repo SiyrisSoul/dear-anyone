@@ -63,7 +63,7 @@ function computeTrack1BridgeBurn(t: number): number {
   if (t < 160.2) return lerp(0.48, 0.58, smoothstep(158.33, 160.2, t));
   if (t < 164.0) return lerp(0.58, 0.64, smoothstep(160.2, 164.0, t));
   if (t < 170.0) return lerp(0.64, 0.68, smoothstep(164.0, 170.0, t));
-  return 0.68;
+  return lerp(.68, .706, smoothstep(170.0, 183.05, t));
 }
 
 /** Legacy helper kept for backwards compatibility; seated activePageMesh stays at 0. */
@@ -263,6 +263,7 @@ function computeTrack1CueState(
     teardropAlpha: clamp01(teardropAlpha),
     isFinalSilence,
     isQuietPassage: false,
+    pageTime: t - page.start_s,
     glassDetail: false,
   };
 }
@@ -503,6 +504,7 @@ function computeTrack2CueState(
     teardropAlpha: 0,
     isFinalSilence,
     isQuietPassage,
+    pageTime: t - page.start_s,
     glassDetail: !reducedMotion && isGlassDetail(page),
   };
 }
