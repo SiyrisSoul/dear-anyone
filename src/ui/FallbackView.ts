@@ -1,3 +1,4 @@
+import { formatTime } from './Controls';
 import type { TrackId, TrackMeta, TrackTranscript } from '../types.ts';
 
 export interface FallbackViewOptions {
@@ -8,6 +9,7 @@ export interface FallbackViewOptions {
 export class FallbackView {
   private readonly rootEl: HTMLElement;
   private readonly audioEl: HTMLAudioElement;
+  private readonly statusEl: HTMLElement;
   private readonly lyricsEl: HTMLElement;
   private readonly tracks: TrackMeta[];
   private readonly transcripts: Record<TrackId, TrackTranscript>;
@@ -51,13 +53,17 @@ export class FallbackView {
               )
               .join('')}
           </div>
-          <audio class="fallback-audio" controls preload="metadata"></audio>
         </div>
       </header>
+      <div class="fallback-player">
+        <audio class="fallback-audio" controls preload="metadata"></audio>
+        <div class="fallback-status" role="status"></div>
+      </div>
       <section class="fallback-lyrics" aria-label="Lyrics"></section>
     `;
 
     this.audioEl = this.rootEl.querySelector('.fallback-audio') as HTMLAudioElement;
+    this.statusEl = this.rootEl.querySelector('.fallback-status') as HTMLElement;
     this.lyricsEl = this.rootEl.querySelector('.fallback-lyrics') as HTMLElement;
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-fallback-track]').forEach((btn) => {
       this.trackButtons.set(btn.dataset.fallbackTrack as TrackId, btn);
@@ -71,6 +77,8 @@ export class FallbackView {
   private bindEvents(): void {
     this.rootEl.addEventListener('click', this.handleClick);
     this.audioEl.addEventListener('timeupdate', this.handleTimeUpdate);
+    this.audioEl.addEventListener('playing', this.clearStatus);
+    this.audioEl.addEventListener('error', this.showError);
   }
 
   private readonly handleClick = (event: MouseEvent): void => {
@@ -88,10 +96,26 @@ export class FallbackView {
       const startSec = Number(startStr);
       if (Number.isFinite(startSec)) {
         this.audioEl.currentTime = startSec;
-        this.audioEl.play().catch(() => {});
+        this.play();
       }
     }
   };
+
+  private readonly clearStatus = (): void => {
+    this.statusEl.textContent = '';
+  };
+
+  private readonly showError = (): void => {
+    this.statusEl.textContent = 'Unable to load this song. Try the other recording or the static edition.';
+  };
+
+  private play(): void {
+    this.audioEl.play().catch((error: DOMException) => {
+      if (this.disposed || error.name === 'AbortError') return;
+      if (error.name === 'NotAllowedError') this.statusEl.textContent = 'Use the play button to start listening.';
+      else this.showError();
+    });
+  }
 
   private readonly handleTimeUpdate = (): void => {
     if (this.disposed) return;
@@ -102,10 +126,8 @@ export class FallbackView {
     let matched: number | null = null;
     for (const line of transcript.lines) {
       if (line.isBlank || line.text.trim().length === 0) continue;
-      if (timeSec >= line.start_s && timeSec <= line.end_s + 0.18) {
-        matched = line.lineIndex;
-        break;
-      }
+      if (line.start_s > timeSec) break;
+      matched = timeSec <= line.end_s + 0.18 ? line.lineIndex : null;
     }
 
     if (matched === this.activeLineIndex) return;
@@ -128,6 +150,7 @@ export class FallbackView {
 
     this.activeTrackId = trackId;
     this.activeLineIndex = null;
+    this.clearStatus();
     this.trackButtons.forEach((btn, id) => {
       const active = id === trackId;
       btn.classList.toggle('is-active', active);
@@ -140,7 +163,7 @@ export class FallbackView {
     this.renderLyrics(trackId);
 
     if (autoPlay) {
-      this.audioEl.play().catch(() => {});
+      this.play();
     }
   }
 
@@ -171,6 +194,7 @@ export class FallbackView {
         btn.className = 'fallback-line';
         btn.dataset.lineStart = String(line.start_s);
         btn.textContent = line.text;
+        btn.setAttribute('aria-label', `${line.text}. Play from ${formatTime(line.start_s)}`);
         this.lineButtons.set(line.lineIndex, btn);
         stanzaEl.appendChild(btn);
       }
@@ -185,6 +209,8 @@ export class FallbackView {
     this.disposed = true;
     this.rootEl.removeEventListener('click', this.handleClick);
     this.audioEl.removeEventListener('timeupdate', this.handleTimeUpdate);
+    this.audioEl.removeEventListener('playing', this.clearStatus);
+    this.audioEl.removeEventListener('error', this.showError);
     this.audioEl.pause();
     this.rootEl.remove();
   }

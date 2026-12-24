@@ -1,8 +1,10 @@
 import { MARKER_GLSL } from './marker.glsl';
+import { FOLD_GLSL } from './fold.glsl';
 import { BURN_FIELD_GLSL } from './burnField.glsl';
 
 export const PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
+${FOLD_GLSL}
 ${MARKER_GLSL}
 
 uniform sampler2D uPageTex;
@@ -72,11 +74,15 @@ void main() {
     float rim = pow(clamp(1.0 - max(dot(N, vec3(0.0, 0.0, 1.0)), 0.0), 0.0, 1.0), 2.5);
     coverCol = coverCol * curlShade + vec3(0.85, 0.58, 0.24) * rim * 0.22 * vTurnAmt;
 
-    // Slight darkening on back-face of curled cover
+    // Petrol bookcloth and a narrow inset brass rule on the endpaper.
     if (!gl_FrontFacing) {
-      vec3 backPaper = vec3(0.075, 0.097, 0.088);
-      float grain = (vnoise(uv * 95.0) - 0.5) * 0.03;
-      coverCol = backPaper + grain;
+      float linen = (vnoise(uv * vec2(590.,141.)) + vnoise(uv * vec2(164.,631.)) - 1.);
+      float gloss = pow(max(dot(-N, L), 0.), 2.);
+      float gilt = 1. - smoothstep(.0005,.0024,abs(edge - .036));
+      coverCol = vec3(.016,.079,.069) * (.65 + .98 * gloss + .38 * linen);
+      coverCol += vec3(.51,.29,.074) * gilt * (.48 + gloss * .4 + linen * .31);
+    } else if (vTurnAmt > .03) {
+      coverCol *= 1. - .54 * flapShadow(vTurnAmt,uv);
     }
 
     // Gentle exposure balance when rendered through HDR ACES Filmic composite
@@ -104,10 +110,12 @@ void main() {
   // Base handmade paper albedo (already contains multiplied ink, highlighter & rules)
   vec3 albedo = texture2D(uPageTex, uv).rgb;
 
-  // Back side of curling/turning page shows warm blank cotton paper reverse
+  // Diffuse transmission through the fibres carries a faint, softened trace of ink.
   if (!gl_FrontFacing) {
     float backFiber = (fbm4(uv * 42.0) - 0.5) * 0.045;
-    albedo = vec3(0.62, 0.56, 0.47) + backFiber;
+    vec3 showThrough = (albedo + texture2D(uPageTex, uv + vec2(.0011,.0009)).rgb
+                       + texture2D(uPageTex, uv - vec2(.0011,.0009)).rgb) / 3.;
+    albedo = mix(vec3(.73,.619,.413), showThrough, .165) + backFiber;
   }
 
   // Fine roughness rides on the page in object space, independent of DPR.
@@ -155,6 +163,20 @@ void main() {
   vec3 irradiance = ambient * (0.8 + 0.3 * ndl);
   irradiance += direct * (sunShaft + 0.35 * twin) * (0.42 + 0.95 * ndl) * (0.64 + 0.36 * lowSun);
   vec3 col = albedo * irradiance * ao * (1.0 + relief);
+  if (!gl_FrontFacing) {
+    float graze = pow(1. - clamp(dot(N,V),0.,1.),2.);
+    float sky = .46 + .54 * smoothstep(-.16,.85, vWorldPos.z);
+    float softbox = .46 + .54 * smoothstep(-1.35,1.,.63*vWorldPos.y - .35*vWorldPos.x);
+    vec3 transmitted = vec3(.545,.385,.218) * (sky * softbox) * (.63 + .4 * graze);
+    col = albedo * (irradiance * .46 + transmitted) * (1. + relief);
+    col += vec3(.16,.084,.029) * (graze + .74 * (1. - smoothstep(.0002,.003,edge)));
+    float cylinder = smoothstep(-.10, .80, N.x);
+    float sheen = exp(-37. * (N.x-.59) * (N.x-.59)) * smoothstep(0., .4, N.z);
+    col = col * (1. - .57 * cylinder) + vec3(.245,.177,.091) * sheen;
+    col *= smoothstep(-.53, .28, vWorldPos.z);
+  } else if (vTurnAmt > .03) {
+    col *= 1. - vec3(.68,.64,.56) * flapShadow(vTurnAmt,uv);
+  }
   // Ink skips over the raised fibre tips. Keep its deepest strokes blue-black.
   col += vec3(0.006, 0.008, 0.011) * inkSmooth * smoothstep(0.32, 0.94, tooth);
   col += spec * vec3(0.9, 0.75, 0.52) * sunShaft * (1.0 - inkSmooth * 0.83);
@@ -163,12 +185,7 @@ void main() {
 
   // The curled lip leads the shadow, which falls away softly from the paper.
   if (uIncomingTurnShadow > 0.001 && uIncomingTurnShadow < 0.999) {
-    float t = uIncomingTurnShadow;
-    float frontX = 1.035 - 1.58 * t + (uv.y - 0.5) * 0.17 * sin(t * 3.14159);
-    float distFromFront = uv.x - frontX;
-    float contact = 1.0 - smoothstep(0.0, 0.153, abs(distFromFront));
-    float shade = smoothstep(0.08, 0.32, distFromFront);
-    col *= 1.0 - 0.28 * contact - 0.36 * (1.0 - shade);
+    col *= 1. - vec3(1.,.94,.84) * foldShadow(uIncomingTurnShadow,uv);
   }
 
   // Gentle vertical hairline split-screen line (Track 2 subtle cue)
@@ -190,20 +207,16 @@ void main() {
     float shade = 1.0 - smoothstep(0.31, 1.32, length(castPoint) / (1.0 + lift * 0.65));
     col *= 1.0 - min(0.89, (contact * 0.84 + shade * (0.69 - lift * 0.42)) * uTurtleVis);
     if (along > 0.003 && along < 0.285 && abs(across) < 0.1) {
-      float k = smoothstep(0.02, 0.1, along) * (1.0 - smoothstep(0.115, 0.275, along));
-      float light = 0.72 * uTurtleVis * (1.0 - lift) * (0.76 + uTurtleGlow * 0.36);
-      float wobble = (tooth - 0.5) * 0.0018 + sin(along * 89.0) * 0.002;
-      // Two converging glints from the curved shell and a small bright focus
-      // from the head. Fixed to the casting, so there is no moving grid.
-      float rayA = abs(across + 0.038 - along * 0.164 + wobble);
-      float rayB = abs(across - 0.044 + along * 0.10 - wobble);
-      float caustic = 0.46 * exp(-353.0 * rayA) + 0.64 * exp(-469.0 * rayB);
-      vec2 lens = vec2(along - 0.122, across + 0.012) / vec2(0.065, 0.024);
-      vec2 ring = vec2(along - 0.12, across + 0.008) / vec2(0.034, 0.016);
-      float cusp = exp(-11.0 * abs(length(ring) - 0.92));
-      vec3 pool = vec3(0.034, 0.31, 0.163) * exp(-dot(lens, lens)) * (1.04 + fibres);
-      vec3 focal = vec3(0.49, 0.84, 0.31) * cusp * smoothstep(0.083, 0.17, along);
-      col += (pool + focal + vec3(0.85, 0.61, 0.185) * caustic) * k * light;
+      float k = smoothstep(.028, .09, along) * (1.0 - smoothstep(.108, .199, along));
+      float light = .69 * uTurtleVis * (1.0 - lift) * (.73 + uTurtleGlow * .38);
+      float ripple = (tooth - .5)*.0021 + sin(along*131.)*.0026 + sin(across*178.)*.0016;
+      vec2 head = vec2(along - .112, across + .009 + ripple);
+      vec2 focus = head / vec2(.043, .027);
+      float rim = exp(-9.2*abs(length(focus) - .995)) * smoothstep(.09,.152,along);
+      float fringe = exp(-398.*abs(across - .031 + ripple + head.x * .21));
+      vec3 pool = vec3(.045,.354,.126) * exp(-dot(focus,focus)*.72);
+      vec3 glints = vec3(.49,.73,.175)*rim + vec3(.68,.49,.194)*fringe*.53;
+      col += (pool + glints) * k * light * (1.0 + fibres * .68);
     }
   }
 

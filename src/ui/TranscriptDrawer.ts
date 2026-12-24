@@ -13,8 +13,6 @@ export interface TranscriptDrawerOptions {
   callbacks: TranscriptDrawerCallbacks;
 }
 
-const USER_SCROLL_COOLDOWN_MS = 3000;
-
 export class TranscriptDrawer {
   private readonly tracks: TrackMeta[];
   private transcripts: Record<TrackId, TrackTranscript>;
@@ -24,13 +22,16 @@ export class TranscriptDrawer {
   private readonly bodyEl: HTMLElement;
   private readonly tabButtons: Map<TrackId, HTMLButtonElement> = new Map();
   private readonly closeBtn: HTMLButtonElement;
+  private readonly followBtn: HTMLButtonElement;
   private readonly lineButtons: Map<number, HTMLButtonElement> = new Map();
 
   private open = false;
   private activeTrackId: TrackId = 'track1';
   private playingTrackId: TrackId = 'track1';
   private activeLineIndex: number | null = null;
-  private lastUserScrollAt = 0;
+  private following = true;
+  private lastTime = 0;
+  private tabStop: HTMLButtonElement | null = null;
   private reducedMotion = false;
   private disposed = false;
   private returnFocus: HTMLElement | null = null;
@@ -61,6 +62,7 @@ export class TranscriptDrawer {
           id="lyrics-${t.id}"
           aria-controls="journal-lyrics"
           aria-selected="false"
+          aria-label="Track ${t.romanNumeral}, ${t.title}" data-short="Track ${t.romanNumeral}"
           data-transcript-track="${t.id}"
         >
           <span class="transcript-tab-num">${t.romanNumeral}.</span>
@@ -74,7 +76,9 @@ export class TranscriptDrawer {
       <div class="transcript-sheet-edge" aria-hidden="true"></div>
       <header class="transcript-header">
         <div class="transcript-heading-block">
-          <span class="transcript-eyebrow" aria-hidden="true">Lyrics · Select a line to seek</span>
+          <span class="transcript-eyebrow">Lyrics</span>
+          <button type="button" class="transcript-follow" data-action="follow-lyrics" hidden
+            title="Return to the current line" aria-label="Follow the current lyric">Follow</button>
           <div class="transcript-tabs" role="tablist" aria-label="Choose song transcript">
             ${tabsHtml}
           </div>
@@ -91,10 +95,12 @@ export class TranscriptDrawer {
           </svg>
         </button>
       </header>
-      <div class="transcript-body" id="journal-lyrics" role="tabpanel" tabindex="0"></div>
+      <span class="sr-only" id="lyric-keys">Use the up and down arrows to move between lines. Select a line to seek.</span>
+      <div class="transcript-body" id="journal-lyrics" role="tabpanel" aria-describedby="lyric-keys"></div>
     `;
 
     this.bodyEl = this.dialogEl.querySelector('.transcript-body') as HTMLElement;
+    this.followBtn = this.dialogEl.querySelector('.transcript-follow') as HTMLButtonElement;
     this.closeBtn = this.dialogEl.querySelector('[data-action="close-transcript"]') as HTMLButtonElement;
     this.dialogEl.querySelectorAll<HTMLButtonElement>('[data-transcript-track]').forEach((btn) => {
       this.tabButtons.set(btn.dataset.transcriptTrack as TrackId, btn);
@@ -108,7 +114,7 @@ export class TranscriptDrawer {
   private bindEvents(): void {
     this.dialogEl.addEventListener('click', this.handleClick);
     this.dialogEl.addEventListener('keydown', this.handleKeyDown);
-    this.bodyEl.addEventListener('pointerdown', this.handleUserScroll, { passive: true });
+    this.bodyEl.addEventListener('pointerdown', this.handlePointerDown, { passive: true });
     this.bodyEl.addEventListener('wheel', this.handleUserScroll, { passive: true });
     this.bodyEl.addEventListener('touchmove', this.handleUserScroll, { passive: true });
   }
@@ -116,6 +122,15 @@ export class TranscriptDrawer {
   private readonly handleClick = (event: MouseEvent): void => {
     const target = (event.target as HTMLElement | null)?.closest('button');
     if (!target) return;
+
+    if (target.dataset.action === 'follow-lyrics') {
+      this.setFollowing(true);
+      const current = this.getCurrentButton();
+      if (current) this.setTabStop(current);
+      this.scrollToActiveLine(true);
+      (current ?? this.closeBtn).focus({ preventScroll: true });
+      return;
+    }
 
     if (target.dataset.action === 'close-transcript') {
       this.callbacks.onClose();
@@ -133,6 +148,8 @@ export class TranscriptDrawer {
     if (lineStartStr !== undefined) {
       const startSec = Number(lineStartStr);
       if (Number.isFinite(startSec)) {
+        this.setFollowing(true);
+        this.setTabStop(target);
         this.callbacks.onSeekLine(this.activeTrackId, startSec);
       }
     }
@@ -140,7 +157,25 @@ export class TranscriptDrawer {
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     const target = event.target as HTMLElement;
-    if (target.closest('.transcript-body')) this.handleUserScroll();
+    if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    if (target.classList.contains('transcript-line')) {
+      const lines = [...this.lineButtons.values()];
+      const current = lines.findIndex(btn => btn === target);
+      let next: number;
+      if (event.key === 'ArrowDown') next = current + 1;
+      else if (event.key === 'ArrowUp') next = current - 1;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = lines.length - 1;
+      else return;
+      event.preventDefault();
+      const btn = lines[next];
+      if (btn) {
+        this.setFollowing(false);
+        this.setTabStop(btn);
+        btn.focus();
+      }
+      return;
+    }
     if (!target.closest('[role="tab"]')) return;
     const ids = [...this.tabButtons.keys()];
     let index = ids.indexOf(this.activeTrackId);
@@ -155,14 +190,38 @@ export class TranscriptDrawer {
     this.callbacks.onSelectTrack(ids[index]);
   };
 
-  private readonly handleUserScroll = (): void => {
-    this.lastUserScrollAt = Date.now();
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    // Scrollbar drag. A plain click on a lyric should keep following.
+    if (event.target === this.bodyEl) this.handleUserScroll();
   };
+
+  private readonly handleUserScroll = (): void => {
+    if (this.activeTrackId === this.playingTrackId) this.setFollowing(false);
+  };
+
+  private setFollowing(enabled: boolean): void {
+    this.following = enabled;
+    this.followBtn.hidden = enabled || this.activeTrackId !== this.playingTrackId;
+  }
+
+  private getCurrentButton(): HTMLButtonElement | undefined {
+    return this.activeLineIndex === null ? undefined : this.lineButtons.get(this.activeLineIndex);
+  }
+
+  // One tab stop per song keeps playback controls reachable from a long transcript.
+  private setTabStop(button: HTMLButtonElement): void {
+    if (this.tabStop === button) return;
+    if (this.tabStop) this.tabStop.tabIndex = -1;
+    button.tabIndex = 0;
+    this.tabStop = button;
+  }
 
   private renderTrack(trackId: TrackId): void {
     this.activeTrackId = trackId;
     this.activeLineIndex = null;
     this.lineButtons.clear();
+    this.tabStop = null;
+    this.setFollowing(true);
 
     this.tabButtons.forEach((btn, id) => {
       const active = id === trackId;
@@ -207,6 +266,9 @@ export class TranscriptDrawer {
         btn.dataset.lineStart = String(line.start_s);
         btn.dataset.time = formatTime(line.start_s);
         btn.textContent = line.text;
+        btn.tabIndex = -1;
+        btn.setAttribute('aria-label', `${line.text}. Seek to ${btn.dataset.time}`);
+        if (!this.tabStop) this.setTabStop(btn);
 
         this.lineButtons.set(line.lineIndex, btn);
         stanzaEl.appendChild(btn);
@@ -217,15 +279,23 @@ export class TranscriptDrawer {
 
     this.bodyEl.replaceChildren(frag);
     this.bodyEl.scrollTop = 0;
+    this.updateTime(this.lastTime);
   }
 
   public setOpen(open: boolean): void {
     if (this.open === open) return;
     this.open = open;
-    if (open) this.returnFocus = document.activeElement as HTMLElement | null;
-    else if (this.dialogEl.contains(document.activeElement)) {
-      const trigger = this.returnFocus?.closest('button:not([inert] *)') as HTMLElement | null;
-      (trigger || document.querySelector<HTMLElement>('[aria-controls="journal-transcript"]:not([inert] *)'))?.focus({ preventScroll: true });
+    if (open) {
+      this.returnFocus = document.activeElement as HTMLElement | null;
+    } else if (this.dialogEl.contains(document.activeElement) || document.activeElement === document.body) {
+      const trigger = this.returnFocus;
+      const fallback = document.querySelector<HTMLElement>('[aria-controls="journal-transcript"]:not([inert] *)');
+      if (trigger?.isConnected && !trigger.closest('[inert], [hidden]') && trigger.tabIndex >= 0) {
+        trigger.focus({ preventScroll: true });
+      } else {
+        fallback?.focus({ preventScroll: true });
+      }
+      this.returnFocus = null;
     }
 
     this.dialogEl.classList.toggle('is-open', open);
@@ -238,6 +308,9 @@ export class TranscriptDrawer {
       if (this.activeTrackId !== this.playingTrackId) {
         this.renderTrack(this.playingTrackId);
       }
+      this.setFollowing(true);
+      const active = this.getCurrentButton();
+      if (active) this.setTabStop(active);
       this.closeBtn.focus({ preventScroll: true });
       this.scrollToActiveLine(true);
     }
@@ -254,12 +327,22 @@ export class TranscriptDrawer {
 
   public setTranscripts(transcripts: Record<TrackId, TrackTranscript>): void {
     this.transcripts = transcripts;
-    const scroll = this.bodyEl.scrollTop;
-    this.renderTrack(this.activeTrackId);
-    this.bodyEl.scrollTop = scroll;
+    // Timing calibration never changes the words. Preserve focus and the user's scroll.
+    for (const line of transcripts[this.activeTrackId].lines) {
+      const btn = this.lineButtons.get(line.lineIndex);
+      if (!btn || Number(btn.dataset.lineStart) === line.start_s) continue;
+      btn.dataset.lineStart = String(line.start_s);
+      btn.dataset.time = formatTime(line.start_s);
+      btn.setAttribute('aria-label', `${line.text}. Seek to ${btn.dataset.time}`);
+    }
+    this.updateTime(this.lastTime);
   }
 
   public setPlayingTrack(trackId: TrackId): void {
+    if (trackId !== this.playingTrackId) {
+      this.lastTime = 0;
+      this.setFollowing(true);
+    }
     this.playingTrackId = trackId;
     if (this.activeTrackId !== trackId) {
       this.renderTrack(trackId);
@@ -272,35 +355,16 @@ export class TranscriptDrawer {
 
   public updateTime(timeSec: number): void {
     if (this.disposed) return;
+    this.lastTime = timeSec;
     const transcript = this.transcripts[this.playingTrackId];
     if (!transcript || this.activeTrackId !== this.playingTrackId) return;
 
+    // Select the newest line even where the previous syllable overlaps its entrance.
     let matchedLine: number | null = null;
     for (const line of transcript.lines) {
-      if (line.isBlank || line.text.trim().length === 0) continue;
-      if (timeSec >= line.start_s && timeSec <= line.end_s + 0.18) {
-        matchedLine = line.lineIndex;
-        break;
-      }
-    }
-
-    // If between lines, hold the most recently sung line lightly until the next starts
-    if (matchedLine === null) {
-      let lastStarted: number | null = null;
-      for (const line of transcript.lines) {
-        if (line.isBlank || line.text.trim().length === 0) continue;
-        if (line.start_s <= timeSec) {
-          lastStarted = line.lineIndex;
-        } else {
-          break;
-        }
-      }
-      if (lastStarted !== null) {
-        const lastLine = transcript.lines[lastStarted];
-        if (lastLine && timeSec - lastLine.end_s < 4.5) {
-          matchedLine = lastStarted;
-        }
-      }
+      if (line.isBlank || !line.text.trim()) continue;
+      if (line.start_s > timeSec) break;
+      matchedLine = timeSec - line.end_s < 4.5 ? line.lineIndex : null;
     }
 
     if (matchedLine === this.activeLineIndex) return;
@@ -320,14 +384,17 @@ export class TranscriptDrawer {
       if (nextBtn) {
         nextBtn.classList.add('is-active');
         nextBtn.setAttribute('aria-current', 'true');
-        this.scrollToActiveLine(false);
+        if (this.following) {
+          this.setTabStop(nextBtn);
+          this.scrollToActiveLine(false);
+        }
       }
     }
   }
 
   private scrollToActiveLine(force: boolean): void {
     if (!this.open || this.activeLineIndex === null) return;
-    if (!force && Date.now() - this.lastUserScrollAt < USER_SCROLL_COOLDOWN_MS) return;
+    if (!this.following) return;
     const btn = this.lineButtons.get(this.activeLineIndex);
     if (!btn) return;
     btn.scrollIntoView({
@@ -341,7 +408,7 @@ export class TranscriptDrawer {
     this.disposed = true;
     this.dialogEl.removeEventListener('click', this.handleClick);
     this.dialogEl.removeEventListener('keydown', this.handleKeyDown);
-    this.bodyEl.removeEventListener('pointerdown', this.handleUserScroll);
+    this.bodyEl.removeEventListener('pointerdown', this.handlePointerDown);
     this.bodyEl.removeEventListener('wheel', this.handleUserScroll);
     this.bodyEl.removeEventListener('touchmove', this.handleUserScroll);
     this.dialogEl.remove();

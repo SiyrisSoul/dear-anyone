@@ -30,6 +30,7 @@ import type {
 } from './types.ts';
 import { Controls } from './ui/Controls.ts';
 import { FallbackView } from './ui/FallbackView.ts';
+import { Keepsake } from './ui/Keepsake.ts';
 import { TranscriptDrawer } from './ui/TranscriptDrawer.ts';
 
 function detectInitialQualityTier(): QualityTier {
@@ -330,6 +331,15 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  const keepsake = new Keepsake(appEl, () => {
+    wake(1200);
+    renderFrame(true);
+  }, () => {
+    audio.unlockAudio();
+    void audio.togglePlay();
+    wake(600);
+  });
+
   controls.setBootProgress(0.74, 'Setting the desk light…');
 
   // Wait for bundled local fonts (gracefully bounded to 2.5s) + track1 metadata
@@ -351,6 +361,7 @@ async function bootstrap(): Promise<void> {
       cover: controls.getBottomInset('cover'),
       top: safe('top'), left: safe('left'), right: safe('right'),
     });
+    keepsake.resize();
     const frame = scene.getFraming();
     sheetSize = pageTextureSize(frame, scene.getQualityTier(), window.devicePixelRatio);
     pageRenderer.invalidate();
@@ -678,7 +689,12 @@ async function bootstrap(): Promise<void> {
 
     // Dust and window light keep the same phase across pause, resume and scrub.
     if (!reducedMotion) atmosphereTime += dt;
-    scene.update(cueState, energy, dt, atmosphereTime, reducedMotion, !audio.isPaused(), forceImmediate);
+    const study = keepsake.update(
+      mode === 'playing' && !endedPromptVisible && !transcriptDrawer.isOpen() && cueState.turtleCardVisibility > .98,
+      audio.isPaused(),
+    );
+    scene.update(cueState, energy, dt, atmosphereTime, reducedMotion, !audio.isPaused(), forceImmediate, study);
+    keepsake.position(scene);
 
     if (!audio.isPaused()) {
       controls.setTime(currentTime, audio.getDuration());

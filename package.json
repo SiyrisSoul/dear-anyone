@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "verify": "node scripts/verify-visuals.mjs",
+    "verify:player": "node scripts/verify-player.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

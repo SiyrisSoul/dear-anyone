@@ -88,6 +88,8 @@ export interface LyricPage {
   /** First moment this sheet is considered active (includes lead-in / tail hold) */
   displayStart_s: number;
   displayEnd_s: number;
+  /** No full page sweep when successive voices barely pause. */
+  settleOnly?: boolean;
   layoutStyle: PageLayoutStyle;
   voice: VoiceKind;
   marginStyle: MarginStyle;
@@ -150,6 +152,8 @@ export interface CueState {
   outgoingPageIndex: number | null;
   /** 0..1 progress of outgoing page lifting off the seated active sheet */
   pageTurnOutProgress: number;
+  /** A short free-corner flutter for the incoming sheet at tight cuts. */
+  cornerSettle: number;
   /** 0..1 progress of local corner/page transition burn (strictly monotonic per sheet) */
   burnAmount: number;
   /** 0..1 slow outer-edge burn over the duration of the track */

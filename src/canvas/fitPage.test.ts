@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TRACK_LIST } from '../data/tracks';
 import { buildTrackTranscript } from '../lyrics/alignment';
+import { computeCueState } from '../director/CueDirector';
 import { readingPages } from '../lyrics/readingPages';
 import { frameJournal, pageTextureSize } from '../scene/Framing';
 import { keepsakeLift } from '../scene/keepsakeLift';
@@ -49,6 +50,11 @@ describe('journal typesetting', () => {
       let end = 0;
       for (const page of sheets) {
         expect(page.displayStart_s).toBe(end);
+        const entrance = computeCueState(page.trackId, page.start_s, page, 0.2, false);
+        expect(entrance.pageTurnOutProgress).toBeGreaterThan(0.77);
+        const still = computeCueState(page.trackId, page.displayStart_s, page, 0.2, true);
+        expect(still.cornerSettle).toBe(0);
+        expect(still.outgoingPageIndex).toBeNull();
         expect(page.displayEnd_s).toBeGreaterThan(end);
         end = page.displayEnd_s;
         const sheet = layout(page);

@@ -1,0 +1,239 @@
+// Run after npm run build, or point VISUALIZER_URL at an existing server.
+// CHROME_PATH overrides Chrome detection. --webkit uses Playwright's WebKit.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { preview } from 'vite';
+
+const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const useWebKit = process.argv.includes('--webkit');
+const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const errors = [];
+
+async function launch() {
+  if (useWebKit) return webkit.launch({ headless: true });
+  return chromium.launch({
+    executablePath: process.env.CHROME_PATH || (existsSync(macChrome) ? macChrome : chromium.executablePath()),
+    args: ['--mute-audio', '--enable-webgl', '--ignore-gpu-blocklist',
+      ...(process.platform === 'darwin' ? ['--use-angle=metal'] : ['--enable-unsafe-swiftshader'])],
+  });
+}
+
+function monitor(page) {
+  page.setDefaultTimeout(15_000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', msg => {
+    if (msg.type() === 'error' || /blocked aria-hidden/i.test(msg.text())) errors.push(msg.text());
+  });
+}
+
+async function visit(page, url) {
+  monitor(page);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.boot-curtain.is-done', { state: 'attached' });
+  await page.evaluate(() => document.fonts.ready);
+  // WebKit has no Chromium --mute-audio flag. Exercise the player's mute shortcut.
+  if (useWebKit) await page.keyboard.press('m');
+}
+
+// Only read state. Exercise the public UI for every transition and seek.
+const state = page => page.evaluate(() => window.__DEAR_ANYONE_DEBUG__.getState());
+const action = (page, name) => page.locator('[data-action="' + name + '"]');
+const active = (page, selector) => page.waitForFunction(sel => document.activeElement?.matches(sel), selector);
+const playing = (page, track) => page.waitForFunction(id => {
+  const s = window.__DEAR_ANYONE_DEBUG__.getState();
+  return !s.paused && s.trackId === id && s.time > 0;
+}, track);
+
+async function checkTargets(page, scope) {
+  const issues = await page.locator(scope).evaluate(root => {
+    const errors = [];
+    const all = [...root.querySelectorAll('button, input')].filter(el =>
+      el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+    const rects = all.map(el => el.getBoundingClientRect());
+    all.forEach((el, i) => {
+      const name = el.dataset.action || el.dataset.coverTrack || el.id || el.className;
+      const rect = rects[i];
+      if (!el.getAttribute('aria-label') && !el.textContent.trim()) errors.push(name + ' lacks a label');
+      if (el.hasAttribute('aria-controls') && !document.getElementById(el.getAttribute('aria-controls'))) {
+        errors.push(name + ' has a missing control target');
+      }
+      if (rect.width < 43.9 || rect.height < 43.9) errors.push(name + ' below 44px');
+      if (rect.left < -0.5 || rect.right > innerWidth + .5 || rect.top < -.5 || rect.bottom > innerHeight + .5) {
+        errors.push(name + ' outside viewport');
+      }
+      for (let j = 0; j < i; j++) {
+        const other = rects[j];
+        if (Math.min(rect.right, other.right) - Math.max(rect.left, other.left) > .5 &&
+            Math.min(rect.bottom, other.bottom) - Math.max(rect.top, other.top) > .5) {
+          errors.push(name + ' overlaps ' + (all[j].dataset.action || all[j].className));
+        }
+      }
+    });
+    return errors;
+  });
+  assert.deepEqual(issues, [], scope + ' ' + JSON.stringify(page.viewportSize()) + ' ' + issues.join(', '));
+}
+
+async function keyboard(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await visit(page, url);
+  await checkTargets(page, '.cover-margin');
+  await action(page, 'open-journal').press('Enter');
+  await playing(page, 'track1');
+  await active(page, '[data-action="toggle-play"]');
+  await page.keyboard.press('k');
+  await page.waitForFunction(() => window.__DEAR_ANYONE_DEBUG__.getState().paused);
+  await checkTargets(page, '.controls-bar');
+  const seek = page.locator('#journal-seek-slider');
+  await seek.click();
+  const time = (await state(page)).time;
+  assert.ok(time > 100 && time < 160, 'seek by clicking the midpoint');
+  await seek.press('ArrowRight');
+  assert.ok(Math.abs((await state(page)).time - time - 5) < .5, 'five second keyboard seek');
+
+  await page.keyboard.press('t');
+  await active(page, '.transcript-close-btn');
+  await page.locator('.transcript-line.is-active').waitFor();
+  const line = await page.locator('.transcript-line.is-active').getAttribute('data-line-index');
+  await page.locator('[role="tab"][aria-selected="true"]').press('ArrowRight');
+  assert.equal(await page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-transcript-track'), 'track2');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.locator('.transcript-line.is-active').getAttribute('data-line-index'), line);
+  await page.locator('.transcript-line.is-active').press('ArrowDown');
+  await action(page, 'follow-lyrics').click();
+  await active(page, '.transcript-line.is-active');
+  await page.keyboard.press('Escape');
+  await active(page, '#journal-seek-slider');
+
+  await action(page, 'toggle-calibration').click();
+  await action(page, 'track-offset-plus').click();
+  assert.equal(await page.locator('[data-calib="track-val"]').textContent(), '+50 ms');
+  await action(page, 'calib-reset').click();
+  assert.equal(await page.locator('[data-calib="track-val"]').textContent(), '0 ms');
+  await page.locator('[data-calib="track-slider"]').press('Escape');
+  await active(page, '.ctrl-settings');
+
+  await action(page, 'toggle-track-popover').press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await playing(page, 'track2');
+  await page.waitForSelector('.controls-bar.is-dimmed', { state: 'attached' });
+  await page.mouse.move(12, 12);
+  await page.waitForSelector('.controls-bar.is-dimmed', { state: 'detached' });
+  await action(page, 'toggle-play').click();
+  const box = await seek.boundingBox();
+  await seek.click({ position: { x: box.width * .59, y: box.height / 2 } });
+  const card = page.locator('.keepsake-card');
+  await card.click();
+  const viewer = page.locator('dialog.keepsake-inspection[open]');
+  await viewer.waitFor();
+  await page.keyboard.press('t');
+  assert.equal((await state(page)).transcriptOpen, false, 'shortcuts stay inside dialog');
+  await viewer.locator('.keepsake-zoom').click();
+  await page.keyboard.press('Escape');
+  await viewer.waitFor({ state: 'hidden' });
+  await active(page, '.keepsake-card');
+  await card.press('Enter');
+  await viewer.locator('.keepsake-close').press('Space');
+  await viewer.waitFor({ state: 'hidden' });
+  await active(page, '.keepsake-card');
+  await page.close();
+  console.log('PASS keyboard, playback, transcript, settings, keepsake and idle controls');
+}
+
+async function touch(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce',
+  });
+  await visit(page, url);
+  const tap = name => action(page, name).tap();
+  assert.equal((await state(page)).reducedMotion, true);
+  await page.locator('[data-cover-track="track2"]').tap();
+  await playing(page, 'track2');
+  await tap('toggle-play');
+  await tap('toggle-transcript');
+  await page.locator('[data-transcript-track="track1"]').tap();
+  const line = page.locator('.transcript-line').nth(2);
+  const start = Number(await line.getAttribute('data-line-start'));
+  await line.tap();
+  await page.waitForFunction(t => {
+    const s = window.__DEAR_ANYONE_DEBUG__.getState();
+    return s.trackId === 'track1' && Math.abs(s.time - t) < .5;
+  }, start);
+  await tap('close-transcript');
+  await tap('return-cover');
+
+  for (const [width, height, largeText = false] of [
+    [320, 568], [390, 844], [568, 320], [844, 390], [768, 1024], [640, 360], [320, 568, true], [844, 390, true],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(big => {
+      const css = document.documentElement.style;
+      css.fontSize = big ? '200%' : '';
+      const landscape = innerWidth > innerHeight;
+      css.setProperty('--safe-left', landscape ? '44px' : '0px');
+      css.setProperty('--safe-right', landscape ? '44px' : '0px');
+      css.setProperty('--safe-bottom', landscape ? '21px' : '34px');
+      dispatchEvent(new Event('resize'));
+    }, largeText);
+    await checkTargets(page, '.cover-margin');
+    await tap('open-journal');
+    await playing(page, 'track1');
+    await tap('toggle-play');
+    await checkTargets(page, '.controls-bar');
+    if (width === 568 || largeText) {
+      await tap('toggle-calibration');
+      await tap('toggle-play-both');
+      await tap('close-settings');
+      await tap('toggle-transcript');
+      await page.locator('.transcript-line').nth(1).tap();
+      await tap('close-transcript');
+    }
+    await tap('return-cover');
+  }
+  await page.close();
+  console.log('PASS touch, rotation, safe areas, reduced motion and 200% text');
+}
+
+async function fallback(browser, url) {
+  const options = { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true };
+  const page = await browser.newPage(options);
+  monitor(page);
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+      return type === 'webgl2' ? null : getContext.call(this, type, ...args);
+    };
+  });
+  await page.goto(url);
+  await page.locator('.fallback-audio').evaluate(node => { node.muted = true; });
+  await page.locator('[data-fallback-track="track2"]').tap();
+  await page.locator('.fallback-line').nth(3).tap();
+  await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 1);
+  assert.ok(await page.locator('.fallback-view').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.close();
+  const staticPage = await browser.newPage({ ...options, javaScriptEnabled: false });
+  monitor(staticPage);
+  await staticPage.goto(url);
+  await staticPage.locator('a[href="/static.html"]').tap();
+  await staticPage.waitForURL('**/static.html');
+  assert.equal(await staticPage.locator('audio[controls]').count(), 2);
+  await staticPage.close();
+  console.log('PASS fallback playback and no-JavaScript edition');
+}
+
+const server = process.env.VISUALIZER_URL ? null :
+  await preview({ preview: { host: '127.0.0.1', port: 4182, strictPort: false } });
+const url = process.env.VISUALIZER_URL || server.resolvedUrls.local[0];
+let browser;
+try {
+  browser = await launch();
+  console.log(useWebKit ? 'WebKit' : 'Chromium', url);
+  await keyboard(browser, url);
+  await touch(browser, url);
+  await fallback(browser, url);
+  assert.deepEqual(errors, [], 'Browser errors: ' + errors.join('\n'));
+} finally {
+  await browser?.close();
+  await server?.close();
+}

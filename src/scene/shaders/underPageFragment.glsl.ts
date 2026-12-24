@@ -1,3 +1,4 @@
+import { FOLD_GLSL } from './fold.glsl';
 import { BURN_FIELD_GLSL } from './burnField.glsl';
 
 /**
@@ -7,6 +8,7 @@ import { BURN_FIELD_GLSL } from './burnField.glsl';
  */
 export const UNDER_PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
+${FOLD_GLSL}
 
 uniform sampler2D uUnderTex;
 uniform sampler2D uProtectTex;
@@ -100,9 +102,7 @@ void main() {
   float turnShadow = 1.0;
   float sweep = max(uTurnProgress, uIncomingTurnShadow);
   if (sweep > 0.001 && sweep < 0.999) {
-    float frontX = mix(1.08, -0.08, sweep);
-    float distFromFront = uv.x - frontX;
-    turnShadow = mix(0.28, 1.0, smoothstep(-0.08, 0.26, distFromFront));
+    turnShadow = 1. - foldShadow(sweep,uv);
   }
 
   vec3 col = albedo * lighting * rimCastShadow * turnShadow * 0.69;

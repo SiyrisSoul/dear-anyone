@@ -30,5 +30,20 @@ export function readingPages(
   };
 
   for (const sheet of transcript.pages) append(sheet);
+  // Choose the cut from the silence actually available between performances.
+  // A full turn must clear the lyric block before the next vocal attack.
+  for (let i = 1; i < pages.length; i++) {
+    const prev = pages[i - 1];
+    const next = pages[i];
+    const gap = next.start_s - prev.end_s;
+    if (gap < 0.40) {
+      // A match cut on the phrase boundary, with the new leaf still settling.
+      // No full sheet crosses a word during a nearly continuous vocal.
+      next.settleOnly = true;
+      continue;
+    }
+    const hold = Math.min(gap * 0.5, Math.max(0.027, gap - 0.86));
+    prev.displayEnd_s = next.displayStart_s = prev.end_s + hold;
+  }
   return { ...transcript, pages };
 }

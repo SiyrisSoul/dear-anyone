@@ -52,6 +52,11 @@ export function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function spokenTime(seconds: number): string {
+  const [m, s] = formatTime(seconds).split(':').map(Number);
+  return `${m} minute${m === 1 ? '' : 's'} ${s} second${s === 1 ? '' : 's'}`;
+}
+
 export class Controls {
   private readonly container: HTMLElement;
   private readonly tracks: TrackMeta[];
@@ -92,6 +97,8 @@ export class Controls {
   private readonly coverMargin: HTMLElement;
   private readonly openJournalBtn: HTMLButtonElement;
   private readonly barEl: HTMLElement;
+  private readonly statusEl: HTMLElement;
+  private readonly volumeReadout: HTMLElement;
   private readonly playPauseBtn: HTMLButtonElement;
   private readonly seekInput: HTMLInputElement;
   private readonly timeReadout: HTMLElement;
@@ -128,6 +135,12 @@ export class Controls {
 
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'ui-layer';
+    // Announce changes of song or playback state, never the per-frame clock.
+    this.statusEl = document.createElement('div');
+    this.statusEl.className = 'sr-only';
+    this.statusEl.setAttribute('role', 'status');
+    this.statusEl.setAttribute('aria-atomic', 'true');
+    this.rootEl.append(this.statusEl);
 
     // Cinematic Archival Loading Curtain
     this.bootCurtainEl = document.createElement('div');
@@ -162,8 +175,9 @@ export class Controls {
     this.coverEl.setAttribute('aria-label', 'Dear Anyone');
 
     const trackLink = (track: TrackMeta) => `
-      <button type="button" class="cover-link" data-cover-track="${track.id}" title="Play ${track.title}">
-        <span class="cover-catalog">${track.romanNumeral}<i></i>${formatTime(track.durationSec)}</span>
+      <button type="button" class="cover-link" data-cover-track="${track.id}"
+        aria-label="Play ${track.title}, ${spokenTime(track.durationSec)}" title="Play ${track.title}">
+        <span class="cover-catalog">${track.romanNumeral}<i></i><span>${formatTime(track.durationSec)}</span></span>
         <span class="cover-link-title">${track.title}</span>
       </button>`;
 
@@ -178,12 +192,12 @@ export class Controls {
         A journal in two songs
       </div>
       <div class="cover-margin">
-        <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="Open journal">
+        <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="Open journal" aria-keyshortcuts="Space K">
           ${ICONS.play}<span>Open journal</span>
         </button>
         ${this.tracks.map(trackLink).join('')}
         <button type="button" class="cover-subtle-link" data-action="open-transcript" title="Transcript (T)"
-          aria-label="Read lyrics" aria-controls="journal-transcript" aria-expanded="false">
+          aria-label="Read lyrics" aria-keyshortcuts="T" aria-controls="journal-transcript" aria-expanded="false">
           ${ICONS.transcript}<span>Read lyrics</span>
         </button>
       </div>
@@ -215,7 +229,7 @@ export class Controls {
     this.endedPromptEl.hidden = true;
     this.endedPromptEl.innerHTML = `
       <div class="ended-prompt-inner">
-        <button type="button" class="ended-btn ended-btn--primary" data-action="ended-replay">Replay</button>
+        <button type="button" aria-keyshortcuts="R" class="ended-btn ended-btn--primary" data-action="ended-replay">Replay</button>
         <button type="button" class="ended-btn ended-btn--continue" data-action="ended-continue" hidden>Continue to II</button>
         <button type="button" class="ended-btn" data-action="ended-cover">Return to cover</button>
       </div>
@@ -242,12 +256,13 @@ export class Controls {
             <span class="popover-track-title">${t.title}</span>
             <span class="popover-duration">${formatTime(t.durationSec)}</span>
           </button>`).join('')}
+        <button type="button" class="picker-cover" data-action="picker-cover">${ICONS.cover} Return to cover</button>
       </div>
       <div class="controls-transport">
         <button type="button" class="ctrl-btn" data-action="prev-track" aria-label="Previous track" title="Previous track">
           ${ICONS.prev}
         </button>
-        <button type="button" class="ctrl-btn ctrl-btn--play" data-action="toggle-play" aria-label="Play" title="Play / Pause (Space)">
+        <button type="button" class="ctrl-btn ctrl-btn--play" data-action="toggle-play" aria-label="Play" aria-keyshortcuts="Space K" title="Play / Pause (Space)">
           ${ICONS.play}
         </button>
         <button type="button" class="ctrl-btn" data-action="next-track" aria-label="Next track" title="Next track">
@@ -264,16 +279,16 @@ export class Controls {
           max="1"
           step="0.01"
           value="0"
-          aria-label="Seek"
+          aria-label="Seek" aria-keyshortcuts="ArrowLeft ArrowRight J L"
         />
         <span class="time-readout" aria-label="Elapsed and total time">00:00 / 00:00</span>
       </div>
 
-      <button type="button" class="ctrl-btn ctrl-mute" data-action="toggle-volume" aria-label="Mute" title="Mute (M)">
+      <button type="button" class="ctrl-btn ctrl-mute" data-action="toggle-volume" aria-label="Mute" aria-keyshortcuts="M" title="Mute (M)">
         ${ICONS.volumeHigh}
       </button>
       <button type="button" class="ctrl-btn ctrl-lyrics" data-action="toggle-transcript" aria-controls="journal-transcript"
-        aria-expanded="false" aria-label="Toggle transcript" title="Lyrics (T)">
+        aria-expanded="false" aria-label="Toggle transcript" aria-keyshortcuts="T" title="Lyrics (T)">
         ${ICONS.transcript}
       </button>
       <button type="button" class="ctrl-btn ctrl-settings" data-action="toggle-calibration" aria-controls="journal-settings"
@@ -288,6 +303,7 @@ export class Controls {
           <button type="button" data-action="settings-mute" class="ctrl-btn" aria-label="Mute">${ICONS.volumeHigh}</button>
           <input id="journal-volume-slider" type="range" class="volume-slider" min="0" max="1" step="0.02" value="1"
             aria-label="Volume level" ${this.volumeControlSupported ? '' : 'hidden'} />
+          <span class="volume-readout" aria-hidden="true" ${this.volumeControlSupported ? '' : 'hidden'}></span>
           ${this.volumeControlSupported ? '' : '<span>Use your device volume.</span>'}
         </div>
         <button type="button" class="settings-toggle" data-action="toggle-play-both" aria-pressed="false">Play both songs</button>
@@ -324,7 +340,7 @@ export class Controls {
         type="button"
         class="ctrl-btn${this.fullscreenSupported ? '' : ' is-unsupported'}"
         data-action="toggle-fullscreen"
-        aria-label="Fullscreen"
+        aria-label="Fullscreen" aria-keyshortcuts="F"
         title="Fullscreen (F)"
       >
         ${ICONS.fullscreenEnter}
@@ -338,6 +354,7 @@ export class Controls {
     this.trackPopover = this.barEl.querySelector('.ctrl-popover--tracks') as HTMLElement;
     this.playBothBtn = this.barEl.querySelector('[data-action="toggle-play-both"]') as HTMLButtonElement;
     this.muteBtn = this.barEl.querySelector('[data-action="toggle-volume"]') as HTMLButtonElement;
+    this.volumeReadout = this.barEl.querySelector('.volume-readout') as HTMLElement;
     this.settingsMuteBtn = this.barEl.querySelector('[data-action="settings-mute"]') as HTMLButtonElement;
     this.volumeSlider = this.barEl.querySelector('#journal-volume-slider') as HTMLInputElement;
     this.transcriptBtn = this.barEl.querySelector('[data-action="toggle-transcript"]') as HTMLButtonElement;
@@ -380,9 +397,10 @@ export class Controls {
     this.seekInput.addEventListener('pointerdown', this.handleSeekStart);
     this.seekInput.addEventListener('input', this.handleSeekInput);
     this.seekInput.addEventListener('change', this.handleSeekCommit);
-    this.seekInput.addEventListener('pointercancel', this.handleSeekEnd);
     this.seekInput.addEventListener('lostpointercapture', this.handleSeekEnd);
     this.seekInput.addEventListener('blur', this.handleSeekEnd);
+    document.addEventListener('pointerup', this.handleSeekEnd);
+    document.addEventListener('pointercancel', this.handleSeekEnd);
 
     this.volumeSlider.addEventListener('input', this.handleVolumeInput);
     this.trackOffsetSlider.addEventListener('input', this.handleTrackOffsetSlider);
@@ -424,6 +442,7 @@ export class Controls {
     }
 
     switch (target.dataset.action) {
+      case 'picker-cover':
       case 'return-cover':
         this.closePopovers();
         this.callbacks.onReturnToCover();
@@ -559,14 +578,30 @@ export class Controls {
     const isFs = Boolean(document.fullscreenElement);
     this.fullscreenBtn.innerHTML = isFs ? ICONS.fullscreenExit : ICONS.fullscreenEnter;
     this.fullscreenBtn.setAttribute('aria-label', isFs ? 'Exit fullscreen' : 'Fullscreen');
+    this.fullscreenBtn.title = isFs ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (document.querySelector('dialog[open]') || event.isComposing) return;
     if (!this.bootDone || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
-    if (target === this.seekInput && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    if (event.repeat && /^(?: |k|m|r|f|t|escape)$/i.test(event.key)) {
       event.preventDefault();
-      this.callbacks.onSeekRelative(event.key === 'ArrowLeft' ? -5 : 5);
+      return;
+    }
+    if (this.openPopover === 'track' && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const choices = [...this.trackOptionButtons.values()];
+      const focused = choices.findIndex(item => item === target);
+      let next = event.key === 'Home' ? 0 : choices.length - 1;
+      if (event.key === 'ArrowUp') next = focused > 0 ? focused - 1 : choices.length - 1;
+      if (event.key === 'ArrowDown') next = (focused + 1) % choices.length;
+      choices[next]?.focus();
+      return;
+    }
+    if (target === this.seekInput && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      this.callbacks.onSeekRelative(event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -5 : 5);
       return;
     }
     if (target && !(target === this.seekInput && /^[ ktmljfr]$/i.test(event.key))) {
@@ -664,6 +699,7 @@ export class Controls {
     this.calibrateBtn.setAttribute('aria-expanded', String(next === 'calibration'));
 
     if (next === 'calibration') this.calibrationPopover.scrollTop = 0;
+    if (next === 'track') this.trackOptionButtons.get(this.trackId)?.focus({ preventScroll: true });
     this.wakeControls();
   }
 
@@ -684,9 +720,9 @@ export class Controls {
   private toggleFullscreen(): void {
     if (!this.fullscreenSupported) return;
     if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+      document.exitFullscreen().catch(() => this.showNotice('Could not leave fullscreen.'));
     } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.documentElement.requestFullscreen?.().catch(() => this.showNotice('Fullscreen is unavailable.'));
     }
   }
 
@@ -720,6 +756,7 @@ export class Controls {
 
     if (
       this.disposed ||
+      this.reducedMotion ||
       this.mode !== 'playing' ||
       !this.playing ||
       this.openPopover !== null ||
@@ -787,6 +824,14 @@ export class Controls {
     }
   }
 
+  private announcePlayback(): void {
+    if (this.mode === 'cover' || !this.bootDone) return;
+    const track = this.tracks.find(t => t.id === this.trackId);
+    const state = this.endedVisible ? 'Finished' : this.playing ? 'Playing' : 'Paused';
+    const message = `${state}. ${track?.title ?? ''}`;
+    if (this.statusEl.textContent !== message) this.statusEl.textContent = message;
+  }
+
   private syncTrackUI(): void {
     const track = this.tracks.find((t) => t.id === this.trackId);
     const romanEl = this.trackPickerBtn.querySelector('.ctrl-roman');
@@ -816,7 +861,7 @@ export class Controls {
     const total = formatTime(durationSec);
     const text = `${elapsed} / ${total}`;
     if (this.timeReadout.textContent !== text || !this.seekInput.hasAttribute('aria-valuetext')) {
-      this.seekInput.setAttribute('aria-valuetext', `${elapsed} of ${total}`);
+      this.seekInput.setAttribute('aria-valuetext', `${spokenTime(safeTime)} of ${spokenTime(durationSec)}`);
       this.timeReadout.textContent = text;
     }
   }
@@ -872,7 +917,9 @@ export class Controls {
 
   public setMode(mode: AppMode, immediate = false): void {
     if (this.mode === mode && !immediate) return;
-    const focus = !immediate && this.rootEl.contains(document.activeElement);
+    const active = document.activeElement;
+    const focus = !immediate && this.rootEl.contains(active);
+    if (focus && active instanceof HTMLElement) active.blur();
     this.mode = mode;
     this.syncModeUI(immediate);
     if (focus) (mode === 'cover' ? this.openJournalBtn : this.playPauseBtn).focus({ preventScroll: true });
@@ -881,6 +928,7 @@ export class Controls {
   public setTrack(trackId: TrackId): void {
     this.trackId = trackId;
     this.syncTrackUI();
+    this.announcePlayback();
   }
 
   public setPlaying(playing: boolean): void {
@@ -893,6 +941,7 @@ export class Controls {
     } else {
       this.wakeControls();
     }
+    this.announcePlayback();
   }
 
   public setTime(timeSec: number, durationSec: number): void {
@@ -914,7 +963,8 @@ export class Controls {
     this.muteBtn.title = muted || volume <= 0.001 ? 'Unmute (M)' : 'Mute (M)';
     this.settingsMuteBtn.innerHTML = this.muteBtn.innerHTML;
     this.settingsMuteBtn.setAttribute('aria-label', this.muteBtn.getAttribute('aria-label')!);
-    this.volumeSlider.setAttribute('aria-valuetext', `${Math.round((muted ? 0 : volume) * 100)}%`);
+    this.volumeReadout.textContent = `${Math.round((muted ? 0 : volume) * 100)}%`;
+    this.volumeSlider.setAttribute('aria-valuetext', this.volumeReadout.textContent);
   }
 
   public setPlayBoth(enabled: boolean): void {
@@ -933,10 +983,11 @@ export class Controls {
 
   public setReducedMotion(enabled: boolean): void {
     this.reducedMotion = enabled;
+    this.wakeControls();
     document.documentElement.dataset.reducedMotion = enabled ? 'true' : 'false';
     this.motionBtn.classList.toggle('is-active', enabled);
     this.motionBtn.setAttribute('aria-pressed', String(enabled));
-    this.motionBtn.setAttribute('aria-label', enabled ? 'Reduced motion on' : 'Reduced motion off');
+    this.motionBtn.setAttribute('aria-label', 'Reduced motion');
   }
 
   public setCalibration(
@@ -969,6 +1020,7 @@ export class Controls {
 
   public showEndedPrompt(options: { showContinueToTrack2: boolean }): void {
     this.endedVisible = true;
+    this.announcePlayback();
     this.endedContinueBtn.hidden = !options.showContinueToTrack2;
     this.endedPromptEl.hidden = false;
     this.endedPromptEl.classList.add('is-visible');
@@ -976,6 +1028,9 @@ export class Controls {
   }
 
   public hideEndedPrompt(): void {
+    if (this.endedPromptEl.contains(document.activeElement) && this.mode === 'playing') {
+      this.playPauseBtn.focus({ preventScroll: true });
+    }
     this.endedVisible = false;
     this.endedPromptEl.classList.remove('is-visible');
     this.endedPromptEl.hidden = true;
@@ -1056,9 +1111,10 @@ export class Controls {
     this.seekInput.removeEventListener('pointerdown', this.handleSeekStart);
     this.seekInput.removeEventListener('input', this.handleSeekInput);
     this.seekInput.removeEventListener('change', this.handleSeekCommit);
-    this.seekInput.removeEventListener('pointercancel', this.handleSeekEnd);
     this.seekInput.removeEventListener('lostpointercapture', this.handleSeekEnd);
     this.seekInput.removeEventListener('blur', this.handleSeekEnd);
+    document.removeEventListener('pointerup', this.handleSeekEnd);
+    document.removeEventListener('pointercancel', this.handleSeekEnd);
 
     this.volumeSlider.removeEventListener('input', this.handleVolumeInput);
     this.trackOffsetSlider.removeEventListener('input', this.handleTrackOffsetSlider);

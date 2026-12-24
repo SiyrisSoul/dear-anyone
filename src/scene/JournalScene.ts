@@ -19,7 +19,8 @@ import { frameJournal, type Insets } from './Framing';
 import { DeskEnvironment } from './DeskEnvironment';
 import { DustMotes } from './DustMotes';
 import { GlassTurtle } from './GlassTurtle';
-import { TurtleCard } from './TurtleCard';
+import { TurtleCard, CARD_SIZE } from './TurtleCard';
+import { KeepsakeStudy, type StudyView } from './KeepsakeStudy';
 
 const TIER_TO_FLOAT: Record<QualityTier, number> = {
   low: 0,
@@ -119,6 +120,7 @@ function createPageMaterial(
     uniforms: {
       ...marker.uniforms,
       uHeightScale: { value: 1.0 },
+      uSettle: { value: 0.0 },
       uPageWidth: { value: PAGE_WIDTH },
       uPageHeight: { value: PAGE_HEIGHT },
       uPageTex: { value: pageGeoUniforms.pageTex },
@@ -190,6 +192,9 @@ export class JournalScene {
   private readonly pageStack: { group: THREE.Group; dispose: () => void };
   private readonly turtle: GlassTurtle;
   private readonly turtleCard: TurtleCard;
+  private study?: KeepsakeStudy;
+  private inspecting = false;
+  private readonly propPoint = new THREE.Vector3();
   private readonly smoke: SmokeSystem;
   private readonly embers: EmberSystem;
 
@@ -386,6 +391,7 @@ export class JournalScene {
         uTurnProgress: { value: 0 },
         uIncomingTurnShadow: { value: 0 },
         uIsUnderSheet: { value: 1.0 },
+        uSettle: { value: 0.0 },
         uIsCover: { value: 0.0 },
         uStackOffsetZ: { value: -0.01 },
         uProtectTex: { value: this.fallbackProtectTex },
@@ -603,6 +609,21 @@ export class JournalScene {
     };
   }
 
+  /** CSS-pixel hit areas in the same perspective projection as the props. */
+  public projectKeepsake(card: boolean) {
+    const group = card ? this.turtleCard.group : this.turtle.group.getObjectByName('teeny-turtle-body')!;
+    const point = this.propPoint.setFromMatrixPosition(group.matrixWorld).applyMatrix4(this.camera.matrixWorldInverse);
+    const px = this.viewportHeight * .5 * this.camera.projectionMatrix.elements[5] / -point.z;
+    point.applyMatrix4(this.camera.projectionMatrix);
+    const scale = px * group.scale.x;
+    return {
+      x: this.viewportWidth * .5 * (1 + point.x),
+      y: this.viewportHeight * .5 * (1 - point.y),
+      width: Math.max(44, scale * (card ? CARD_SIZE.sleeveWidth : .62)),
+      height: Math.max(44, scale * (card ? CARD_SIZE.sleeveHeight : .62)),
+    };
+  }
+
   public isTurtleCardVisible(): boolean {
     return this.turtleCard.group.visible;
   }
@@ -770,6 +791,7 @@ export class JournalScene {
     reducedMotion: boolean,
     playing = true,
     force = false,
+    studyView?: StudyView,
   ): void {
     if (this.disposed) return;
 
@@ -888,6 +910,7 @@ export class JournalScene {
     activeU.uEmberIntensity.value = effEmber;
     activeU.uTime.value = effTime;
     activeU.uTurnProgress.value = 0.0;
+    activeU.uSettle.value = cueState.cornerSettle;
     activeU.uIncomingTurnShadow.value = Math.max(turnOutProg, this.coverMat.uniforms.uTurnProgress.value % 1);
     activeU.uLightShaftAngle.value = beamAngle;
     activeU.uLightShaftWarmth.value = cueState.lightShaftWarmth;
@@ -918,7 +941,7 @@ export class JournalScene {
     underU.uBurn.value = cueState.burnAmount;
     underU.uEdgeBurn.value = cueState.edgeBurnAmount;
     underU.uTurnProgress.value = 0.0;
-    underU.uIncomingTurnShadow.value = turnOutProg;
+    underU.uIncomingTurnShadow.value = activeU.uIncomingTurnShadow.value;
     underU.uLightShaftAngle.value = beamAngle;
     underU.uLightShaftWarmth.value = cueState.lightShaftWarmth;
     underU.uAmbientCoolness.value = cueState.ambientCoolness;
@@ -933,6 +956,7 @@ export class JournalScene {
       cueState.lightShaftWarmth,
       cueState.ambientCoolness,
       effTime,
+      activeU.uIncomingTurnShadow.value,
     );
 
     // 5. Update 1:1 green Teeny Turtle & keep its contact shadow/caustics synced to pos offset
@@ -992,20 +1016,30 @@ export class JournalScene {
         scaledAudio > 0.005 ||
         (hasOutgoing && turnOutProg > 0.001 && turnOutProg < 0.999));
 
+    const focusChanged = this.inspecting !== !!studyView;
+    this.inspecting = !!studyView;
+    if (studyView) {
+      this.study ??= new KeepsakeStudy(this.turtleCard.group, this.turtle.group, this.deskEnv.wood, this.envRT.texture);
+      this.study.update(studyView, this.viewportWidth, this.viewportHeight, safeDt, effTime, reducedMotion);
+    }
+
     const cueChanged = this.lastCueTime !== cueState.time;
     this.lastCueTime = cueState.time;
-    if (force || this.needsRender || animating || liveFxActive || cueChanged) {
+    if (force || focusChanged || this.needsRender || animating || liveFxActive || cueChanged) {
       this.renderNow();
     }
   }
 
   public renderNow(): void {
     if (this.disposed) return;
+    const insert = this.inspecting ? this.study : undefined;
+    const scene = insert?.scene ?? this.scene;
+    const camera = insert?.camera ?? this.camera;
     if (this.useHdrPipeline && this.hdrComposer) {
-      this.hdrComposer.render(this.scene, this.camera, this.lastTimeSec, this.lastBloomStrength);
+      this.hdrComposer.render(scene, camera, this.lastTimeSec, insert ? .29 : this.lastBloomStrength);
     } else {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(scene, camera);
     }
     this.needsRender = false;
     this.renderCount++;
@@ -1030,6 +1064,7 @@ export class JournalScene {
     this.fallbackPaperTex.dispose();
     this.fallbackProtectTex.dispose();
 
+    this.study?.dispose();
     this.deskEnv.dispose();
     this.dustMotes.dispose();
     this.binding.dispose();

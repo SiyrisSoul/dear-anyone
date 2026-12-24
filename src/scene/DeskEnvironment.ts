@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FOLD_GLSL } from './shaders/fold.glsl';
 // Walnut Veneer 02, Jenelle van Heerden / Poly Haven, CC0.
 // https://polyhaven.com/a/walnut_veneer_02 — 2K diffuse map encoded locally as WebP.
 import walnutUrl from './walnut.webp';
@@ -15,6 +16,8 @@ void main() {
 `;
 
 const DESK_FRAGMENT_SHADER = /* glsl */ `
+${FOLD_GLSL}
+uniform float uTurning;
 uniform sampler2D uWood;
 uniform float uLoaded;
 uniform float uSunShaftAngle, uWarmth, uAmbientCoolness, uTime;
@@ -100,6 +103,16 @@ void main() {
   float castD = sdRoundedBox(p-center+L*.38,halfBook,radius+.055);
   col *= .17 + .83 * smoothstep(-.09,.24,ao);
   col *= mix(.28,.54,1.-mainPane) + mix(.72,.46,1.-mainPane)*smoothstep(-.09,.18,castD);
+  if (uTurning > .20 && uTurning < .96) {
+    float axis = bendAxis(uTurning, p.y / (4. * uBook.x) + .5);
+    float lip = 4. * (2. * axis - 1.) + 3.14159 * bendRadius(uTurning);
+    float reach = min(-lip,wrapReach(uTurning)+.55);
+    float shadow = smoothstep(-.67,-.12, p.x + 2. + reach)
+      * (1. - smoothstep(1.92,2.25,abs((p.y+.46)/uBook.x)));
+    float trailing = 4. * max(0.,axis) - 2. + bendRadius(uTurning);
+    shadow *= (1. - smoothstep(trailing-.42,trailing+.05,p.x)) * smoothstep(.2,.34,uTurning);
+    col *= 1. - .72 * shadow * (1.-smoothstep(.72,.96,uTurning));
+  }
   // Flag the outer edges to keep the journal brightest in the scene.
   col *= 1.0 - .70 * smoothstep(2.45, 5.0, length(p*vec2(.92,1.18)));
   col *= 1.0 - .79 * smoothstep(4.8, 9., length(p));
@@ -508,6 +521,7 @@ export class DeskEnvironment {
       uniforms: {
         uWood: { value: null },
         uLoaded: { value: 0 },
+        uTurning: { value: 0 },
         uBook: { value: new THREE.Vector2(1, 0.35) },
         uSunShaftAngle: { value: -0.58 },
         uWarmth: { value: 0.85 },
@@ -541,6 +555,10 @@ export class DeskEnvironment {
     this.disposables.push(deskGeo, this.deskMat);
   }
 
+  get wood(): THREE.Texture {
+    return this.deskMat.uniforms.uWood.value;
+  }
+
   public setBookSize(heightScale: number, bindingInset = 0.35, width = 8): void {
     this.deskMat.uniforms.uBook.value.set(heightScale, bindingInset);
     const narrow = Math.max(1 - THREE.MathUtils.smoothstep(width, 5.05, 5.86), THREE.MathUtils.smoothstep(heightScale, 1, 1.14));
@@ -555,12 +573,13 @@ export class DeskEnvironment {
     this.deskMat.needsUpdate = true;
   }
 
-  public update(sunShaftAngle: number, warmth: number, ambientCoolness: number, timeSec: number): void {
+  public update(sunShaftAngle: number, warmth: number, ambientCoolness: number, timeSec: number, turn: number): void {
     const u = this.deskMat.uniforms;
     u.uSunShaftAngle.value = sunShaftAngle;
     u.uWarmth.value = warmth;
     u.uAmbientCoolness.value = ambientCoolness;
     u.uTime.value = timeSec;
+    u.uTurning.value = turn;
   }
 
   public dispose(): void {

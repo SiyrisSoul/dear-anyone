@@ -1,345 +1,122 @@
 import * as THREE from 'three';
 import { keepsakeLift } from './keepsakeLift';
 import { DESK_Z } from './DeskEnvironment';
-import { getPageSurfacePointAndNormal } from './JournalGeometry';
+import { getPageSurfacePointAndNormal, pageSurfaceHeight } from './JournalGeometry';
+
+export const CARD_SIZE = {
+  width: 1.48,
+  height: 1.84,
+  thickness: 0.016,
+  sleeveWidth: 1.58,
+  sleeveHeight: 1.98,
+} as const;
 
 function seededRand(seed: number): number {
   const s = Math.sin(seed * 91.3458) * 47453.5453;
   return s - Math.floor(s);
 }
 
-/**
- * Draws one of the 3 adorable olive-yellow illustrated cartoon baby turtles
- * in the printed row.
- *   - 'walk-right': walking right, head raised, happy closed smile eye
- *   - 'upside-down': playfully flipped on its shell waving tiny feet, open cute eye
- *   - 'look-up-right': gentle smiling pose tilted upward-right
- */
+// The card uses three related woodcut-like turtles. Each pose is drawn in
+// local print coordinates so it can be enlarged cleanly in the inspection view.
 function drawCartoonTurtle(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   pose: 'walk-right' | 'upside-down' | 'look-up-right',
-  scale = 1.0,
+  scale: number,
 ): void {
-  const skinBase = '#cbc96f';
-  const skinShade = '#aeb155';
-  const shellDark = '#898d3c';
-  const shellPlate = '#b9bb5c';
-  const lineCol = '#666a2e';
-  const faceCol = '#3b3e22';
-
+  const flipped = pose === 'upside-down';
+  const tall = pose === 'look-up-right';
+  const skin = '#d5c76d',
+    far = '#bdb45c',
+    shell = '#9e9944',
+    ink = '#4e4525';
+  const fill = (d: string, colour: string) => {
+    ctx.fillStyle = colour;
+    ctx.fill(new Path2D(d));
+  };
+  const stroke = (d: string, colour: string, width: number) => {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = colour;
+    ctx.stroke(new Path2D(d));
+  };
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
-
-  if (pose === 'walk-right') {
-    // Far hind & front stubby feet
-    ctx.fillStyle = skinShade;
-    ctx.beginPath();
-    ctx.ellipse(-42, 34, 13, 18, 0.35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(26, 36, 13, 17, -0.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Cute domed olive shell
-    ctx.save();
-    ctx.translate(-8, 12);
-    ctx.rotate(-0.18);
-    ctx.fillStyle = shellDark;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 52, 40, 0, Math.PI, Math.PI * 2);
-    ctx.lineTo(50, 14);
-    ctx.quadraticCurveTo(0, 26, -50, 14);
-    ctx.closePath();
-    ctx.fill();
-
-    // Shell inner plate polygons
-    ctx.strokeStyle = lineCol;
-    ctx.lineWidth = 3.2;
-    ctx.lineJoin = 'round';
-
-    const drawPlate = (pts: Array<[number, number]>, fill: string) => {
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    };
-    drawPlate(
-      [
-        [-22, -24],
-        [18, -26],
-        [24, -4],
-        [0, 6],
-        [-26, -4],
-      ],
-      shellPlate,
-    );
-    drawPlate(
-      [
-        [-45, 2],
-        [-28, -2],
-        [-20, 14],
-        [-44, 14],
-      ],
-      '#a8aa4f',
-    );
-    drawPlate(
-      [
-        [26, -2],
-        [45, 2],
-        [44, 14],
-        [18, 14],
-      ],
-      '#a8aa4f',
-    );
-    ctx.restore();
-
-    // Neck collar & plump head raised right
-    ctx.fillStyle = skinBase;
-    ctx.beginPath();
-    ctx.ellipse(30, -8, 22, 18, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(46, -34, 34, 30, -0.15, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Neck band shadow
-    ctx.strokeStyle = '#929642';
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(14, -4);
-    ctx.quadraticCurveTo(34, 4, 44, -8);
-    ctx.stroke();
-
-    // Near plump feet
-    ctx.fillStyle = skinBase;
-    ctx.beginPath();
-    ctx.ellipse(-28, 38, 13, 21, 0.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(18, 40, 13, 20, -0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(-56, 28, 10, 7, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Sweet happy closed smiling eye arc & gentle smile
-    ctx.strokeStyle = faceCol;
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(54, -38, 8.5, Math.PI * 1.12, Math.PI * 1.88);
-    ctx.stroke();
-
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(64, -22);
-    ctx.quadraticCurveTo(73, -18, 76, -24);
-    ctx.stroke();
-  } else if (pose === 'upside-down') {
-    // Flipped playfully on its curved shell waving tiny feet upward!
-    ctx.save();
-    ctx.rotate(0.24);
-
-    // Back feet sticking up-right
-    ctx.fillStyle = skinBase;
-    ctx.beginPath();
-    ctx.ellipse(48, -28, 18, 12, -0.65, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(38, -44, 15, 11, -1.0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inverted rounded shell cradle
-    ctx.fillStyle = shellDark;
-    ctx.beginPath();
-    ctx.ellipse(8, 14, 54, 42, 0.18, 0, Math.PI);
-    ctx.quadraticCurveTo(-48, -4, -34, -20);
-    ctx.quadraticCurveTo(10, -4, 54, -14);
-    ctx.closePath();
-    ctx.fill();
-
-    // Decorative shell plates underneath
-    ctx.strokeStyle = lineCol;
-    ctx.lineWidth = 3.2;
-    ctx.lineJoin = 'round';
-    const plates: Array<Array<[number, number]>> = [
-      [
-        [-24, 10],
-        [4, 8],
-        [10, 32],
-        [-14, 34],
-        [-30, 22],
-      ],
-      [
-        [12, 8],
-        [42, 10],
-        [36, 30],
-        [16, 34],
-      ],
-      [
-        [-18, 36],
-        [10, 36],
-        [4, 52],
-        [-24, 48],
-      ],
-    ];
-    for (const poly of plates) {
-      ctx.fillStyle = shellPlate;
-      ctx.beginPath();
-      poly.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Belly band & waving front feet
-    ctx.fillStyle = '#909441';
-    ctx.beginPath();
-    ctx.ellipse(0, -10, 36, 18, 0.05, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = skinBase;
-    ctx.beginPath();
-    ctx.ellipse(-28, -28, 26, 14, -0.55, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(-10, -34, 22, 13, 0.35, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Playful oversized head peeking left-down
-    ctx.beginPath();
-    ctx.ellipse(-52, 8, 34, 30, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Cute wide open eye with tiny white highlight dot
-    ctx.fillStyle = faceCol;
-    ctx.beginPath();
-    ctx.ellipse(-58, 4, 6.2, 7.2, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f5f4ec';
-    ctx.beginPath();
-    ctx.arc(-60, 1.5, 2.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Tiny gentle smile curve
-    ctx.strokeStyle = faceCol;
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-76, 18);
-    ctx.quadraticCurveTo(-69, 25, -62, 22);
-    ctx.stroke();
-
-    ctx.restore();
-  } else {
-    // 'look-up-right': smiling sweetly looking upward-right
-    ctx.fillStyle = skinShade;
-    ctx.beginPath();
-    ctx.ellipse(-36, 36, 13, 18, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.save();
-    ctx.translate(-12, 14);
-    ctx.rotate(-0.28);
-    ctx.fillStyle = shellDark;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 50, 38, 0, Math.PI, Math.PI * 2);
-    ctx.lineTo(48, 14);
-    ctx.quadraticCurveTo(0, 24, -48, 14);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = lineCol;
-    ctx.lineWidth = 3.2;
-    ctx.lineJoin = 'round';
-    const drawPlate = (pts: Array<[number, number]>, fill: string) => {
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    };
-    drawPlate(
-      [
-        [-20, -24],
-        [18, -24],
-        [24, -2],
-        [-2, 6],
-        [-24, -2],
-      ],
-      shellPlate,
-    );
-    drawPlate(
-      [
-        [-42, 4],
-        [-24, 0],
-        [-18, 14],
-        [-40, 14],
-      ],
-      '#a8aa4f',
-    );
-    drawPlate(
-      [
-        [24, 0],
-        [42, 4],
-        [40, 14],
-        [16, 14],
-      ],
-      '#a8aa4f',
-    );
-    ctx.restore();
-
-    // Raised head looking softly up-right
-    ctx.fillStyle = skinBase;
-    ctx.beginPath();
-    ctx.ellipse(18, -10, 20, 18, -0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(30, -36, 33, 29, -0.32, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#929642';
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(6, -6);
-    ctx.quadraticCurveTo(22, 4, 34, -8);
-    ctx.stroke();
-
-    // Near plump stepping paws & stubby tail
-    ctx.fillStyle = skinBase;
-    ctx.beginPath();
-    ctx.ellipse(-20, 38, 13, 20, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(22, 34, 13, 20, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(-56, 30, 10, 7, -0.35, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Closed serene smile eye & soft smile
-    ctx.strokeStyle = faceCol;
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(32, -40, 8.2, Math.PI * 1.15, Math.PI * 1.88);
-    ctx.stroke();
-
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(46, -24);
-    ctx.quadraticCurveTo(54, -22, 57, -28);
-    ctx.stroke();
+  ctx.lineCap = ctx.lineJoin = 'round';
+  if (flipped) ctx.rotate(Math.PI + 1.29);
+  else if (tall) ctx.rotate(-0.18);
+  else ctx.rotate(0.12);
+  ctx.scale(flipped ? 1.13 : 0.97, flipped ? 1.03 : 1.1);
+  fill('M -45 11 Q-77 57 -57 63 Q-45 69 -31 38 L14 36 Q38 62 44 50 Q49 42 27 12 Z', far);
+  fill('M -44 18 Q-36 39 -11 42 Q13 43 31 17 L31 -8 Z', shell);
+  fill('M-53 25 C-60 -16 -27 -43 3 -23 Q29 -6 8 33 Q-29 40 -53 25Z', shell);
+  fill('M-48 3 Q-41 -17 -32 -18 L-22 -9 L-23 4 L-43 5Z', skin);
+  fill('M-29 -20 Q-12 -29 1 -20 L-2 -13 L-18 -10Z', skin);
+  fill('M-48 8 L-23 9 L-19 25 L-22 30 Q-43 29 -49 22Z', skin);
+  fill('M-18 -5 L-5 -9 L3 2 L-3 19 L-15 22 L-20 7Z', skin);
+  fill('M2 -14 L5 -18 Q22 -1 11 19 L2 17 L7 2Z', skin);
+  fill('M-15 26 L-3 23 L4 28 L1 32 L-18 31Z', skin);
+  fill('M-21 29 Q-7 22 -1 44 Q7 65 -10 66 Q-24 66 -25 42 Q-26 32 -21 29Z', skin);
+  if (flipped) {
+    // Front feet fold over the belly when the turtle rolls onto its back.
+    fill('M -5 27 C-11 52 -2 68 14 55 Q21 50 13 35 L10 22 Z', skin);
+    ctx.rotate(-0.42);
   }
+  if (tall) ctx.rotate(-0.12);
+  const neck = flipped ? 11 : tall ? -8 : 0;
+  ctx.translate(0, neck);
+  fill(
+    'M 7 7 C 4 -3 3 -18 1 -27 C -7 -55 15 -72 39 -69 C 62 -67 75 -51 70 -31 Q 64 -7 32 -9 Q28 0 29 9 L 13 14Z',
+    skin,
+  );
+  stroke('M 7 7 Q 16 16 28 8', shell, 7);
+  if (flipped) {
+    fill('M41 -47 C43 -55 54 -54 54 -46 C54 -36 41 -36 41 -47Z', ink);
+    fill('M48 -49 A2.5 2.5 0 1 0 53 -49 A2.5 2.5 0 1 0 48 -49', '#fff5cb');
+  } else {
+    stroke('M 25 -48 Q34 -59 42 -48', ink, 2.4);
+  }
+  stroke('M 51 -26 Q 57 -21 63 -26', ink, 1.9);
+  fill('M62 -38 A1.5 1.5 0 1 0 65 -38 A1.5 1.5 0 1 0 62 -38', ink);
+  ctx.restore();
+}
 
+// Rounded monoline lettering with individually set widths and baseline variation.
+function drawCardTitle(ctx: CanvasRenderingContext2D, w: number): void {
+  const letters: Record<string, string> = {
+    Y: 'M1 1 L8 13 L15 1 M8 13 L8 24',
+    O: 'M8 1 C-1 0 -2 25 8 24 C17 25 18 0 8 1Z',
+    U: 'M1 1 L1 15 Q1 24 8 24 Q15 24 15 15 L15 1',
+    "'": 'M5 1 L4 7',
+    R: 'M2 24 L2 1 C19 -1 19 15 2 13 M7 13 L15 24',
+    E: 'M14 1 L2 1 L2 24 L14 24 M2 12 L11 12',
+    T: 'M1 1 L15 1 M8 1 L8 24',
+    L: 'M2 1 L2 24 L14 24',
+    A: 'M0 24 L7 1 L9 1 L16 24 M3 16 L13 16',
+    W: 'M0 1 L3 24 L5 24 L9 8 L13 24 L15 24 L18 1',
+    S: 'M14 4 C8 -3 -4 5 6 11 L11 14 C20 21 7 28 1 21',
+    M: 'M1 24 L1 1 L9 16 L17 1 L17 24',
+  };
+  const title = "YOU'RE TURTLEY AWESOME";
+  const spacing: number[] = [...title].map((c) =>
+    c === "'" ? 10 : c === ' ' ? 20 : c === 'M' || c === 'W' ? 26 : 23,
+  );
+  const width = spacing.reduce((a, b) => a + b) - 7;
+  ctx.save();
+  ctx.translate(w * 0.1, 108);
+  ctx.scale((w * 0.8) / width, 2.1);
+  ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.lineWidth = 3.15;
+  ctx.strokeStyle = '#282724';
+  [...title].forEach((c, i) => {
+    ctx.save();
+    ctx.rotate(Math.sin(i * 7.3) * 0.035);
+    ctx.translate(0, Math.sin(i * 2.3) * 0.62);
+    if (letters[c]) ctx.stroke(new Path2D(letters[c]));
+    ctx.restore();
+    ctx.translate(spacing[i], 0);
+  });
   ctx.restore();
 }
 
@@ -375,10 +152,9 @@ function drawOutlinedHeart(
 /**
  * Draw the keepsake card on a 1024×1280 canvas.
  */
-function createCardTexture(): THREE.CanvasTexture {
+function drawArtwork(canvas: HTMLCanvasElement): void {
   const W = 1024;
   const H = 1280;
-  const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
@@ -410,36 +186,10 @@ function createCardTexture(): THREE.CanvasTexture {
   ctx.fillStyle = edgeGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // 1. Top title line: "YOU'RE TURTLEY AWESOME"
-  ctx.save();
-  ctx.fillStyle = '#252726';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '600 54px "Trebuchet MS", Arial, sans-serif';
-  // Draw with gentle rounded slightly quirky spacing
-  const title = "YOU'RE TURTLEY AWESOME";
-  const tracking = 3.0;
-  let totalW = 0;
-  for (let i = 0; i < title.length; i++) {
-    totalW += ctx.measureText(title[i]).width + (i < title.length - 1 ? tracking : 0);
-  }
-  ctx.translate(W * 0.5, 0);
-  ctx.scale((W * 0.82) / totalW, 1);
-  ctx.translate(-W * 0.5, 0);
-  let curX = W * 0.5 - totalW * 0.5;
-  for (let i = 0; i < title.length; i++) {
-    const ch = title[i];
-    const cw = ctx.measureText(ch).width;
-    const microY = Math.sin(i * 2.1) * 1.1;
-    ctx.fillText(ch, curX + cw * 0.5, 136 + microY);
-    curX += cw + tracking;
-  }
-  ctx.restore();
-
-  // 2. Row of 3 cute hand-illustrated olive-yellow cartoon baby turtles
-  drawCartoonTurtle(ctx, 250, 338, 'walk-right', 1.56);
-  drawCartoonTurtle(ctx, 522, 338, 'upside-down', 1.52);
-  drawCartoonTurtle(ctx, 776, 338, 'look-up-right', 1.57);
+  drawCardTitle(ctx, W);
+  drawCartoonTurtle(ctx, 250, 335, 'walk-right', 1.48);
+  drawCartoonTurtle(ctx, 521, 334, 'upside-down', 1.46);
+  drawCartoonTurtle(ctx, 780, 340, 'look-up-right', 1.46);
 
   // 3. Center peeled white foam adhesive dot residue ring
   const dotX = W * 0.5 + 4;
@@ -466,26 +216,23 @@ function createCardTexture(): THREE.CanvasTexture {
   ctx.fill();
   ctx.stroke();
 
-  // Subtle torn paper peel crease shadow
-  ctx.fillStyle = 'rgba(84, 80, 72, 0.34)';
-  ctx.beginPath();
-  ctx.moveTo(dotX - 30, dotY + 6);
-  ctx.quadraticCurveTo(dotX - 6, dotY + 26, dotX + 26, dotY + 14);
-  ctx.quadraticCurveTo(dotX + 2, dotY + 2, dotX - 30, dotY + 6);
-  ctx.closePath();
-  ctx.fill();
-
-  // Curled pale paper adhesive flap highlight
-  ctx.fillStyle = '#f8f7f3';
-  ctx.strokeStyle = 'rgba(150, 146, 136, 0.45)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(dotX - 32, dotY - 18);
-  ctx.quadraticCurveTo(dotX + 2, dotY - 8, dotX + 30, dotY + 12);
-  ctx.quadraticCurveTo(dotX - 8, dotY + 24, dotX - 28, dotY + 4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  // A folded flap curls away from the round pressure-sensitive pad.
+  ctx.translate(dotX, dotY);
+  ctx.rotate(-0.45);
+  const torn = new Path2D(
+    'M -42 -30 Q-14 -49 16 -42 L26 -36 L29 -40 Q42 -35 47 -26 L 17 41 Q-18 54 -45 29 Q-15 3 -42 -30Z',
+  );
+  const adhesive = ctx.createLinearGradient(-37, -8, 31, 10);
+  adhesive.addColorStop(0, '#a5a49e');
+  adhesive.addColorStop(0.23, '#f0eee4');
+  adhesive.addColorStop(0.45, '#fffdf4');
+  adhesive.addColorStop(1, '#ccc8bd');
+  ctx.fillStyle = adhesive;
+  ctx.shadowColor = 'rgba(32,25,21,.63)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetX = -12;
+  ctx.shadowOffsetY = 12;
+  ctx.fill(torn);
   ctx.restore();
 
   // Faint fine hairline lint flecks around peeled adhesive dot
@@ -507,14 +254,14 @@ function createCardTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#2b2d2b';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const bodyFont = '400 55px "Kalam", "Bradley Hand", "Segoe Print", sans-serif';
+  const bodyFont = '400 59px "Kalam", "Bradley Hand", "Segoe Print", sans-serif';
   ctx.font = bodyFont;
   const bodyScale = Math.min(1.15, (W * 0.84) / ctx.measureText('whenever you need a little cheer.').width);
   ctx.translate(W * 0.5, 0);
-  ctx.scale(bodyScale, 1);
+  ctx.transform(bodyScale, 0, 0.17, 1, -0.17 * 1110, 0);
   ctx.translate(-W * 0.5, 0);
 
-  ctx.fillText('All day, every day', W * 0.5, 1006);
+  ctx.fillText('All day, every day', W * 0.5 + 17, 1006);
   ctx.fillText('Teeny Turtle is always here,', W * 0.5, 1104);
 
   // Line 3 with crisp little outlined heart inside "y♡u"
@@ -524,7 +271,7 @@ function createCardTexture(): THREE.CanvasTexture {
   const preW = ctx.measureText(prefix).width;
   const sufW = ctx.measureText(suffix).width;
   const line3W = preW + heartGap + sufW;
-  const startX = W * 0.5 - line3W * 0.5;
+  const startX = W * 0.5 - line3W * 0.5 - 15;
   const line3Y = 1200;
 
   ctx.textAlign = 'left';
@@ -532,8 +279,26 @@ function createCardTexture(): THREE.CanvasTexture {
   drawOutlinedHeart(ctx, startX + preW + heartGap * 0.5, line3Y + 3, 17, '#2b2d2b');
   ctx.fillText(suffix, startX + preW + heartGap, line3Y);
   ctx.restore();
+}
 
+function cardTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  drawArtwork(canvas);
   const tex = new THREE.CanvasTexture(canvas);
+  // The scene can be constructed before bundled fonts finish loading. Refresh
+  // the same canvas so an inspector and the texture always share the lettering.
+  const face = '400 59px "Kalam"';
+  if (document.fonts && !document.fonts.check(face)) {
+    void document.fonts.load(face).then(
+      (loaded) => {
+        if (!loaded.length) return;
+        drawArtwork(canvas);
+        tex.needsUpdate = true;
+      },
+      () => {
+        /* The printed fallback is already in place. */
+      },
+    );
+  }
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -549,45 +314,69 @@ function sleeveTexture(): THREE.CanvasTexture {
   c.height = 960;
   const ctx = c.getContext('2d')!;
   const { width: w, height: h } = c;
-  ctx.strokeStyle = 'rgba(255,251,230,.31)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(4, 4, w - 8, h - 8);
-  ctx.fillStyle = 'rgba(255,246,218,.042)';
-  ctx.fillRect(2, 4, 30, h - 8);
-  ctx.fillRect(w - 32, 4, 30, h - 8);
-  ctx.fillRect(2, 8, w - 4, 22);
-  ctx.fillRect(2, h - 17, w - 4, 15);
-  ctx.fillRect(2, h * 0.19, w - 4, 7);
-  for (let i = 1; i <= 170; i++) {
-    const x = seededRand(i * 5.6);
-    const y = seededRand(i * 2.4);
+  const sheen = ctx.createLinearGradient(0, 0, w, h * 0.4);
+  for (const [offset, alpha] of [
+    [0, 0.13],
+    [0.18, 0.012],
+    [0.35, 0.056],
+    [0.39, 0.018],
+    [0.73, 0.006],
+    [1, 0.09],
+  ]) {
+    sheen.addColorStop(offset, `rgba(255,253,239,${alpha})`);
+  }
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+  // Narrow crimped bands along the sealed edges of the bag.
+  for (let edge = 0; edge < 4; edge++) {
+    const length = edge % 2 === 0 ? w : h;
+    ctx.save();
+    ctx.translate(edge === 1 || edge === 2 ? w : 0, edge >= 2 ? h : 0);
+    ctx.rotate((edge * Math.PI) / 2);
+    const seal = ctx.createLinearGradient(0, 0, 0, 27);
+    seal.addColorStop(0, 'rgba(229,229,212,.46)');
+    seal.addColorStop(0.06, 'rgba(255,250,232,.06)');
+    seal.addColorStop(0.62, 'rgba(255,255,241,.18)');
+    seal.addColorStop(0.8, 'rgba(105,94,68,.25)');
+    seal.addColorStop(1, 'rgba(255,255,239,0)');
+    ctx.fillStyle = seal;
+    ctx.fillRect(0, 0, length, 27);
+    for (let i = 0; i < length; i += 5) {
+      ctx.fillStyle = `rgba(255,252,246,${0.04 + 0.15 * seededRand(i)})`;
+      ctx.fillRect(i, 4, 1.2, 4 + 9 * seededRand(i + 1));
+    }
+    ctx.restore();
+  }
+  for (let i = 1; i <= 220; i++) {
+    const x = seededRand(i * 5.6),
+      y = seededRand(i * 2.4);
     const edge = i % 4;
-    const gathered = i > 64;
+    const gathered = i > 58;
     ctx.save();
     ctx.translate(
       gathered && edge < 2 ? (edge === 0 ? 0 : w) : w * x,
       gathered && edge >= 2 ? (edge === 2 ? 0 : h) : h * y,
     );
-    ctx.rotate((seededRand(i * 3.4) - 0.5) * 1.08 + [0, Math.PI, Math.PI / 2, -Math.PI / 2][edge]);
-    const len = (gathered ? 160 : 126) * seededRand(i * 2.81) + 26;
-    const size = seededRand(i * 0.33) * 9;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(len * 0.085, size * 0.9, len * 0.27, size * 0.4);
-    ctx.quadraticCurveTo(len * 0.42, -size * 0.8, len, size * 0.9);
-    ctx.quadraticCurveTo(len * 0.48, -size * 0.94, len * 0.35, -size * 0.2);
-    ctx.closePath();
-    ctx.fillStyle = gathered ? 'rgba(255,255,249,.091)' : 'rgba(255,255,240,.046)';
-    ctx.fill();
-    ctx.lineWidth = gathered ? 1.4 : 0.8;
-    ctx.strokeStyle = gathered ? 'rgba(255,255,249,.36)' : 'rgba(255,255,240,.1)';
-    ctx.stroke();
-    ctx.translate(-1, 3);
-    ctx.strokeStyle = gathered ? 'rgba(66,48,28,.12)' : 'rgba(66,48,28,.05)';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(len, size * 0.95);
-    ctx.stroke();
+    ctx.rotate((seededRand(i * 3.4) - 0.5) * 1.93 + [0, Math.PI, Math.PI / 2, -Math.PI / 2][edge]);
+    const len = gathered ? 17 + 99 * seededRand(i * 2.81) ** 2 : 60 + 310 * seededRand(i * 1.21);
+    const k = 0.09 * len + 3;
+    const wrinkle = new Path2D();
+    wrinkle.moveTo(0, 0);
+    wrinkle.bezierCurveTo(len * 0.15, k * 0.15, len * 0.48, -k, len * 0.67, -k * 0.68);
+    wrinkle.quadraticCurveTo(len * 0.8, -k * 0.5, len, 0);
+    const fade = ctx.createLinearGradient(0, 0, len, 0);
+    fade.addColorStop(0, 'rgba(255,253,240,.02)');
+    fade.addColorStop(0.18, 'rgba(255,253,240,.67)');
+    fade.addColorStop(0.52, 'rgba(255,255,250,.42)');
+    fade.addColorStop(1, 'rgba(255,252,236,0)');
+    ctx.globalAlpha = gathered ? 0.45 + seededRand(i + 17) * 0.5 : 0.17;
+    ctx.strokeStyle = fade;
+    ctx.lineWidth = 0.9 + 2.6 * seededRand(i * 12.1);
+    ctx.stroke(wrinkle);
+    ctx.translate(0, ctx.lineWidth * 0.9);
+    ctx.strokeStyle = 'rgba(63,52,30,.175)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke(wrinkle);
     ctx.restore();
   }
   const tex = new THREE.CanvasTexture(c);
@@ -600,11 +389,18 @@ function contactTexture(): THREE.CanvasTexture {
   c.width = 256;
   c.height = 320;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = 'rgba(8,5,4,.76)';
-  ctx.filter = 'blur(6px)';
-  ctx.fillRect(20, 32, 202, 254);
-  ctx.filter = 'blur(2px)';
-  ctx.fillRect(26, 34, 204, 252);
+  // Stacked translucent silhouettes give the same penumbra even where
+  // CanvasRenderingContext2D.filter is unavailable.
+  ctx.fillStyle = 'rgba(7,5,2,.19)';
+  for (let i = 0; i < 18; i++) {
+    ctx.globalAlpha = 1 - i / 18;
+    ctx.beginPath();
+    ctx.roundRect(18 - i * 0.78, 37 - i, 205 + i * 1.56, 255 + 2 * i, 4 + i * 0.55);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 0.81;
+  ctx.fillStyle = '#0d0b06';
+  ctx.fillRect(24, 34, 204, 255);
   return new THREE.CanvasTexture(c);
 }
 
@@ -614,6 +410,7 @@ function contactTexture(): THREE.CanvasTexture {
  */
 export class TurtleCard {
   public readonly group: THREE.Group;
+  public readonly artwork: HTMLCanvasElement;
   private readonly cardMesh: THREE.Mesh;
   private readonly sleeveMesh: THREE.Mesh;
   private readonly flapMesh: THREE.Mesh;
@@ -621,7 +418,8 @@ export class TurtleCard {
   private readonly cardEdgeMat: THREE.MeshStandardMaterial;
   private readonly sleeveMat: THREE.MeshBasicMaterial;
   private readonly shadowMat: THREE.MeshBasicMaterial;
-  private readonly shadowMesh: THREE.Mesh;
+  private readonly shadowMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private shadowScale = 0;
   private readonly flapMat: THREE.MeshStandardMaterial;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
@@ -638,11 +436,10 @@ export class TurtleCard {
     this.group.position.copy(this.basePos);
     this.group.rotation.set(0, 0, this.baseRotZ);
 
-    const cardWidth = 1.48;
-    const cardHeight = 1.84;
-    const cardThickness = 0.016;
+    const { width: cardWidth, height: cardHeight, thickness: cardThickness } = CARD_SIZE;
 
-    const cardTex = createCardTexture();
+    this.artwork = document.createElement('canvas');
+    const cardTex = cardTexture(this.artwork);
     const sleeve = sleeveTexture();
     const contact = contactTexture();
     this.shadowMat = new THREE.MeshBasicMaterial({
@@ -651,9 +448,10 @@ export class TurtleCard {
       transparent: true,
       depthWrite: false,
     });
-    const shadowGeo = new THREE.PlaneGeometry(cardWidth * 1.25, cardHeight * 1.25);
+    const shadowGeo = new THREE.PlaneGeometry(cardWidth * 1.25, cardHeight * 1.25, 12, 16);
     this.shadowMesh = new THREE.Mesh(shadowGeo, this.shadowMat);
     this.shadowMesh.position.z = -0.004;
+    this.shadowMesh.name = 'card-shadow';
     this.shadowMesh.renderOrder = 2;
     this.group.add(this.shadowMesh);
     this.disposables.push(cardTex, sleeve, contact, shadowGeo, this.shadowMat);
@@ -678,7 +476,16 @@ export class TurtleCard {
       opacity: 1.0,
     });
 
-    const cardGeo = new THREE.BoxGeometry(cardWidth, cardHeight, cardThickness);
+    const cardGeo = new THREE.BoxGeometry(cardWidth, cardHeight, cardThickness, 20, 24, 1);
+    const cut = cardGeo.attributes.position;
+    for (let i = 0; i < cut.count; i++) {
+      const x = cut.getX(i),
+        y = cut.getY(i);
+      const bow = 0.004 * Math.sin(3.3 * x + 0.12) * Math.sin(4 * y);
+      const curl = 0.014 * Math.pow(Math.abs(x * y) * 1.43, 8);
+      cut.setZ(i, cut.getZ(i) + bow + curl);
+    }
+    cardGeo.computeVertexNormals();
     this.cardMesh = new THREE.Mesh(cardGeo, [
       this.cardEdgeMat, // +x
       this.cardEdgeMat, // -x
@@ -693,13 +500,15 @@ export class TurtleCard {
     this.disposables.push(cardGeo);
 
     // Subtle physical 3D curled peel flap sitting right on the foam adhesive dot
-    const flapGeo = new THREE.PlaneGeometry(0.115, 0.088, 10, 4);
+    const flapGeo = new THREE.PlaneGeometry(0.096, 0.105, 14, 8);
     const fPos = flapGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < fPos.count; i++) {
       const fx = fPos.getX(i);
       const fy = fPos.getY(i);
       const curl = Math.pow(THREE.MathUtils.clamp((fx + 0.058) / 0.116, 0, 1), 1.8) * 0.018;
-      fPos.setXYZ(i, fx, fy, curl);
+      const edge = THREE.MathUtils.smoothstep(Math.abs(fy), 0.027, 0.052);
+      const bevel = edge * Math.sin(67 * fx + 21 * fy) * 0.008;
+      fPos.setXYZ(i, fx * (1 - edge * 0.25), fy + bevel, curl + 0.003 * Math.cos(39 * fy));
     }
     flapGeo.computeVertexNormals();
     this.flapMat = new THREE.MeshStandardMaterial({
@@ -713,14 +522,13 @@ export class TurtleCard {
     this.flapMesh = new THREE.Mesh(flapGeo, this.flapMat);
     // Align over center dot (W*0.5+4, H*0.51 in canvas -> local +0.006, -0.018)
     this.flapMesh.position.set(0.006, -0.018, cardThickness + 0.002);
-    this.flapMesh.rotation.z = -0.35;
+    this.flapMesh.rotation.z = 0.61;
     this.flapMesh.renderOrder = 4;
     this.group.add(this.flapMesh);
     this.disposables.push(flapGeo, this.flapMat);
 
     // Slightly oversized clear crinkled cellophane outer sleeve catching warm HDR highlights
-    const sleeveW = cardWidth + 0.1;
-    const sleeveH = cardHeight + 0.14;
+    const { sleeveWidth: sleeveW, sleeveHeight: sleeveH } = CARD_SIZE;
     const sleeveGeo = new THREE.PlaneGeometry(sleeveW, sleeveH, 24, 28);
     const sPos = sleeveGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < sPos.count; i++) {
@@ -744,7 +552,7 @@ export class TurtleCard {
       depthWrite: false,
     });
     this.sleeveMesh = new THREE.Mesh(sleeveGeo, this.sleeveMat);
-    this.sleeveMesh.position.set(0, 0.012, cardThickness + 0.019);
+    this.sleeveMesh.position.set(0, 0.012, cardThickness + 0.026);
     this.sleeveMesh.renderOrder = 5;
     this.group.add(this.sleeveMesh);
     this.disposables.push(sleeveGeo);
@@ -768,6 +576,7 @@ export class TurtleCard {
       this.basePos.z += 0.024;
       this.group.scale.setScalar(scale);
       this.baseRotZ = -0.123;
+      if (this.shadowScale !== pageHeightScale) this.fitShadow(pageHeightScale);
     } else {
       const cap = THREE.MathUtils.mapLinear(
         THREE.MathUtils.clamp(pageHeightScale, 0.65, 1),
@@ -781,7 +590,31 @@ export class TurtleCard {
       this.basePos.set(2.17 + scale * 0.97, 0.38 - scale * 0.99, DESK_Z + 0.01);
       this.align.identity();
       this.baseRotZ = -0.185;
+      if (this.shadowScale !== 0) this.fitShadow(0);
     }
+  }
+
+  // Only rebuild on layout changes. Project the contact patch onto the
+  // curved stock to avoid the square cut-off of a planar decal at the gutter.
+  private fitShadow(heightScale: number): void {
+    const geometry = this.shadowMesh.geometry;
+    const points = geometry.attributes.position;
+    const basis = new THREE.Matrix4()
+      .makeRotationFromQuaternion(this.align)
+      .multiply(new THREE.Matrix4().makeRotationZ(this.baseRotZ))
+      .scale(this.group.scale);
+    const p = new THREE.Vector3();
+    for (let i = 0; i < points.count; i++) {
+      if (heightScale === 0) {
+        points.setZ(i, 0);
+        continue;
+      }
+      p.set(points.getX(i), points.getY(i), 0).applyMatrix4(basis).add(this.basePos);
+      const paper = pageSurfaceHeight(p.x / 4 + 0.5, p.y / (4 * heightScale) + 0.5);
+      points.setZ(i, (paper - p.z + 0.006) / basis.elements[10]);
+    }
+    points.needsUpdate = true;
+    this.shadowScale = heightScale;
   }
 
   public update(visibility: number, warmth = 0, liftHeight = 0, turnProgress = 0): void {
@@ -798,7 +631,7 @@ export class TurtleCard {
     this.cardFaceMat.opacity = this.cardEdgeMat.opacity = eased;
     this.flapMat.opacity = 0.92 * eased;
     this.sleeveMat.opacity = eased * (0.43 + warmth * 0.21);
-    this.shadowMat.opacity = eased * (1 - Math.min(1, height)) * (this.onPage ? 0.49 : 0.98);
+    this.shadowMat.opacity = eased * (1 - Math.min(1, height)) * (this.onPage ? 0.74 : 0.98);
     this.shadowMesh.position.z = -0.004 - height / this.group.scale.z;
   }
 

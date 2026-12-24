@@ -1,3 +1,4 @@
+import { FOLD_GLSL } from './fold.glsl';
 import { BURN_FIELD_GLSL } from './burnField.glsl';
 
 /**
@@ -23,9 +24,11 @@ float pageBaseHeight(vec2 uv) {
 
 export const PAGE_VERTEX_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
+${FOLD_GLSL}
 ${PAGE_ARCH_GLSL}
 
 uniform float uPageWidth;
+uniform float uSettle;
 uniform float uPageHeight;
 uniform float uBurn;
 uniform float uEdgeBurn;
@@ -88,29 +91,46 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
     localY += inwardDir.y * liftZone * 0.048;
   }
 
+  // In the short intake between two lines, only the free corner is moving.
+  // The upper margin catches the light as the paper relaxes into the stack.
+  if (uSettle > 0.0) {
+    float flutter = smoothstep(1.41, 1.98, clampedUv.x + clampedUv.y) * uSettle;
+    z += 0.28 * flutter;
+    localX -= 0.115 * flutter;
+    localY -= 0.096 * flutter;
+  }
+
   // Roll the sheet around a travelling cylinder, then let the free edge
   // drape down around the binding. Arc length is conserved through the bend.
   float t = clamp(uTurnProgress, 0.0, 1.0);
   if (t > 0.0) {
     float hinge = -0.5 * uPageWidth;
-    float bevel = (clampedUv.y - 0.5) * 0.17 * sin(t * 3.14159);
-    float axis = (1.035 - 1.58 * t + bevel) * uPageWidth;
-    float radius = mix(0.41, 0.32, smoothstep(0.32, 0.78, t));
-    float lengthOnArc = max(0.0, localX - hinge - axis);
-    float angle = min(3.14159, lengthOnArc / radius);
-    float tail = max(0.0, lengthOnArc - 3.14159 * radius);
-    localX -= lengthOnArc - radius * sin(angle) + tail;
-    z += radius * (1.0 - cos(angle));
-    localY -= (lengthOnArc - radius * sin(angle) + tail) * 0.042 * sin(t * 3.14159);
+    // Once the bend reaches the gutter the roll pivots about the seam.
+    // The bound edge cannot travel through the stitches, even at the top.
+    float sweep = bendAxis(t, clampedUv.y);
+    float axis = max(0.0, sweep) * uPageWidth;
+    float release = smoothstep(0.0, .486, -sweep);
+    float start = release * 3.14159;
+    float radius = bendRadius(t);
+    float distance = max(0.0, localX - hinge - axis);
+    float angle = min(3.14159, start + distance / radius);
+    float tail = max(0.0, distance - (3.14159 - start) * radius);
+    float travel = distance - radius * (sin(angle) - sin(start)) + tail;
+    localX -= travel;
+    localY -= travel * 0.031 * sin(t * 3.14159);
 
-    // The reverse drops behind the spine, with a soft curve where it meets
-    // the desk. This keeps the trailing edge in continuous motion to the end.
-    float fold = hinge - mix(5.6, 0.22, smoothstep(0.33, 0.98, t));
+    // Relax the arch in the turned part before wrapping it beneath the
+    // boards. In particular the old ink must never resurface above the desk.
+    float relaxed = smoothstep(.55, 1.62, distance);
+    z = mix(z, mix(-.043, -.22, release) + uStackOffsetZ, relaxed);
+    z += radius * (cos(start) - cos(angle));
+    float fold = hinge - wrapReach(t);
     float wrap = max(0.0, fold - localX);
-    float backAngle = min(3.14159, wrap / 0.69);
-    float backTail = max(0.0, wrap - 3.14159 * 0.69);
-    localX += wrap - 0.69 * sin(backAngle) + backTail;
-    z -= 0.69 * (1.0 - cos(backAngle));
+    float rollRadius = mix(.78, .23, release);
+    float backAngle = min(3.14159, wrap / rollRadius);
+    float backTail = max(0.0, wrap - 3.14159 * rollRadius);
+    localX += wrap - rollRadius * sin(backAngle) + backTail;
+    z -= rollRadius * (1.0 - cos(backAngle)) + .28 * smoothstep(0.0, .35, backTail);
   }
 
   // Distance to outer borders (used for hairline deckled edge silhouette & rim highlight)

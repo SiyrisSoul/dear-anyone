@@ -35,13 +35,13 @@ function computePageTurnOut(
   page: LyricPage,
   reducedMotion: boolean
 ): { outgoingPageIndex: number | null; pageTurnOutProgress: number } {
-  if (page.pageIndex === 0 || reducedMotion) {
+  if (page.pageIndex === 0 || reducedMotion || page.settleOnly) {
     return { outgoingPageIndex: null, pageTurnOutProgress: 1 };
   }
   // A short intake of breath gets a quicker turn. Preserve the full sweep
   // on longer instrumental rests and leave the first sung word in view.
   const lead = Math.max(0, page.start_s - page.displayStart_s);
-  const turnDuration = page.lines.length ? Math.min(TURN_DURATION_S, 0.50 + lead) : TURN_DURATION_S;
+  const turnDuration = page.lines.length ? Math.min(TURN_DURATION_S, Math.max(0.25, lead / 0.70)) : TURN_DURATION_S;
   const pageTurnOutProgress = smoothstep(
     page.displayStart_s,
     page.displayStart_s + turnDuration,
@@ -49,6 +49,12 @@ function computePageTurnOut(
   );
   const outgoingPageIndex = pageTurnOutProgress < 0.998 ? page.pageIndex - 1 : null;
   return { outgoingPageIndex, pageTurnOutProgress };
+}
+
+function cornerSettle(t: number, page: LyricPage, reduced: boolean): number {
+  if (reduced || !page.settleOnly) return 0;
+  const x = clamp01((t - page.displayStart_s) / 0.62);
+  return (1 - x) ** 2 * (0.58 + 0.42 * Math.cos(8.0 * x));
 }
 
 function computeTrack1BridgeBurn(t: number): number {
@@ -222,6 +228,7 @@ function computeTrack1CueState(
     pageIndex: page.pageIndex,
     outgoingPageIndex,
     pageTurnOutProgress,
+    cornerSettle: cornerSettle(t, page, reducedMotion),
     burnAmount: clamp01(burnAmount),
     edgeBurnAmount: clamp01(edgeBurnAmount),
     emberIntensity: clamp01(emberIntensity),
@@ -461,6 +468,7 @@ function computeTrack2CueState(
     pageIndex: page.pageIndex,
     outgoingPageIndex,
     pageTurnOutProgress,
+    cornerSettle: cornerSettle(t, page, reducedMotion),
     burnAmount: clamp01(burnAmount),
     edgeBurnAmount: clamp01(edgeBurnAmount),
     emberIntensity: clamp01(emberIntensity),
