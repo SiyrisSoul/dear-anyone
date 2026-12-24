@@ -1,0 +1,15 @@
+/*
+ * Original one-letter face. An open upper stroke, a bowed downstroke and
+ * the return across the baseline make the pronoun readable at phone sizes.
+ * The advance is 821/1024 em, exactly matching the surrounding script.
+ * Keeping the character as text lets the browser handle selection, search,
+ * accessibility and the switch to typeset lyrics normally.
+ */
+@font-face {
+  font-family: 'Journal Initial';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0049;
+  src: url("data:font/woff;base64,d09GRgABAAAAAAMwAAoAAAAABAQAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAADMAAABgS1pE1GNtYXAAAAGgAAAAKQAAADQADACcZ2x5ZgAAAdQAAACJAAAAjnayi/toZWFkAAAA9AAAADYAAAA2MRsQIGhoZWEAAAEsAAAAHwAAACQHsAAjaG10eAAAAZgAAAAIAAAACAU1AC9sb2NhAAABzAAAAAYAAAAGAEcAAG1heHAAAAFMAAAAFgAAACAABAAsbmFtZQAAAmAAAAC9AAABgGaHzqZwb3N0AAADIAAAAA8AAAAmADAAAAABAAAAAQAA12E33V8PPPUAAwQAAAAAAOdS5joAAAAA51LmOgAvAAkDMAKrAAAAAwACAAAAAAAAeJxjYGRgYPH/84yBgdmUQZ+BldmAASiCApgAT+oC2QB4nGNgZGBgYGLQYgDRIBYaAAAEyAAxAAB4nGNgZprNOIGBlYGFgTBgRObYAwGQ8mTwZPH/84SBgcWfWQqusJJpA5BSYGAAAPGTBrkAAgAAAAM1AC94nGNgYGBiYGBgBmIRIMkIplkYFIA0CxCC+J7//0PI/zvAfAYAUz8GpQAAAAAAAAAARwAAeJxjYGTQZ+BkNmBazaDJwCBsZm6masbOBoVi5kC+uBiQpaSuBmKB+OZAGXW1c3zpCxj57djZ9KMDBHVCwhKT7ZRlmJmiGxdWudlwcWv7Belrebs2uriK8zGJ68ioyXGoiDGyC0glbHvIJ8wtwSelIKHEyMaqqsDNx5GXvbZeWEaFk40BAAW/F58AAAB4nIWPOw7CMBBEJ1+EQNBBh3wAEiUdV0gKihTpXUSRJcuWnKThIJyBU3A21rBFkoaVbL2ZnV3ZAPZ4IoCvAMfv7SvEhtSPI5xxYo5nnGCHjDkl90bJIN6Sc8GdOcQBmjlCjgdzPOOEZl/MKa5413ZyRmpRGTUqqZuun7R0K1ew3XZuUNaIMi84wYGMA6hhMcHBQNJbBCoihZGO1w069NTXpP5lxSrdknIYqGspJ1DSr4rVjuWGbLnhA3QqQSoAAAB4nGNgYsAPQPI6AACmADEA") format('woff');
+}

@@ -2,6 +2,10 @@ import { formatTime } from './Controls';
 import { markLyric, writeLyric } from './LyricInk.ts';
 import type { TrackId, TrackMeta, TrackTranscript } from '../types.ts';
 
+function seekLabel(text: string, time: string) {
+  return text + (/[.?!…”]$/.test(text) ? ' ' : '. ') + 'Seek to ' + time;
+}
+
 export interface TranscriptDrawerCallbacks {
   onSelectTrack: (trackId: TrackId) => void;
   onSeekLine: (trackId: TrackId, timeSec: number) => void;
@@ -229,8 +233,14 @@ export class TranscriptDrawer {
   }
 
   private nearestLine(): HTMLButtonElement | undefined {
-    const lines = [...this.lineButtons.values()];
-    return lines.find(btn => Number(btn.dataset.lineStart) >= this.lastTime) ?? lines[lines.length - 1];
+    // During a musical rest keep the preceding line in view. The lack of
+    // an active highlight is intentional, especially after the final word.
+    let last: HTMLButtonElement | undefined;
+    for (const btn of this.lineButtons.values()) {
+      if (Number(btn.dataset.lineStart) > this.lastTime) return last ?? btn;
+      last = btn;
+    }
+    return last;
   }
 
   // One tab stop per song keeps playback controls reachable from a long transcript.
@@ -292,7 +302,7 @@ export class TranscriptDrawer {
         btn.dataset.time = formatTime(line.start_s);
         writeLyric(btn, line);
         btn.tabIndex = -1;
-        btn.setAttribute('aria-label', `${line.text}. Seek to ${btn.dataset.time}`);
+        btn.setAttribute('aria-label', seekLabel(line.text, btn.dataset.time));
         if (!this.tabStop) this.setTabStop(btn);
 
         this.lineButtons.set(line.lineIndex, btn);
@@ -336,7 +346,7 @@ export class TranscriptDrawer {
         this.updateTime(this.lastTime);
       }
       this.setFollowing(true);
-      const active = this.getCurrentButton();
+      const active = this.getCurrentButton() ?? this.nearestLine();
       if (active) this.setTabStop(active);
       this.closeBtn.focus({ preventScroll: true });
       this.measureSheet();
@@ -371,7 +381,7 @@ export class TranscriptDrawer {
       if (!btn || Number(btn.dataset.lineStart) === line.start_s) continue;
       btn.dataset.lineStart = String(line.start_s);
       btn.dataset.time = formatTime(line.start_s);
-      btn.setAttribute('aria-label', `${line.text}. Seek to ${btn.dataset.time}`);
+      btn.setAttribute('aria-label', seekLabel(line.text, btn.dataset.time));
     }
     this.updateTime(this.lastTime);
   }
@@ -391,6 +401,7 @@ export class TranscriptDrawer {
 
   public updateTime(timeSec: number): void {
     if (this.disposed) return;
+    const jumped = Math.abs(timeSec - this.lastTime) > 1;
     this.lastTime = timeSec;
     if (!this.open) return;
     const transcript = this.transcripts[this.playingTrackId];
@@ -409,7 +420,10 @@ export class TranscriptDrawer {
       const btn = this.lineButtons.get(match.lineIndex);
       if (btn) markLyric(btn, match, timeSec, this.reducedMotion);
     }
-    if (matchedLine === this.activeLineIndex) return;
+    if (matchedLine === this.activeLineIndex) {
+      if (jumped && !match) this.scrollToActiveLine(true);
+      return;
+    }
 
     if (this.activeLineIndex !== null) {
       const prevBtn = this.lineButtons.get(this.activeLineIndex);
@@ -420,6 +434,7 @@ export class TranscriptDrawer {
     }
 
     this.activeLineIndex = matchedLine;
+    if (!match && jumped) this.scrollToActiveLine(true);
 
     if (matchedLine !== null) {
       const nextBtn = this.lineButtons.get(matchedLine);
@@ -435,10 +450,10 @@ export class TranscriptDrawer {
   }
 
   private scrollToActiveLine(force: boolean): void {
-    if (!this.open || this.activeLineIndex === null) return;
-    if (!this.following) return;
-    const btn = this.lineButtons.get(this.activeLineIndex);
+    if (!this.open || !this.following || this.activeTrackId !== this.playingTrackId) return;
+    const btn = this.getCurrentButton() ?? this.nearestLine();
     if (!btn) return;
+    this.setTabStop(btn);
     btn.scrollIntoView({
       block: 'center',
       behavior: force || this.reducedMotion ? 'auto' : 'smooth',

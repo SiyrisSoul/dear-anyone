@@ -7,8 +7,12 @@ float bendAxis(float t, float v) {
 float bendRadius(float t) {
   return mix(.41,.32,smoothstep(.32,.78,t));
 }
-float wrapReach(float t) {
-  return mix(5.6,.024,smoothstep(.28,.945,t));
+// The spine stays in the stitch holes. The shoulder clears the hinge,
+// then gravity settles the far edge back on the open cover.
+float versoHeight(vec2 uv, float thickness) {
+  float belly = .056 * sin(uv.x * 3.14159) * (.84 + .16 * sin(uv.y * 3.14159));
+  return -.207 + (1. - exp(-uv.x * 11.)) * (.266 + thickness + belly)
+    + .008 * sin(uv.y * 5.3) * uv.x;
 }
 float foldShadow(float t, vec2 uv) {
   float axis = bendAxis(t, uv.y);

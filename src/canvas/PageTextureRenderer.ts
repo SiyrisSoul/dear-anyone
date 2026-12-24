@@ -5,9 +5,9 @@
 import * as THREE from 'three';
 import { fitPage } from './fitPage';
 import { FALLBACK_HAND, hands, penFamily, type PenWord } from './handwriting';
+import { StrokeTime } from './StrokeTime';
 import { writeLine } from './ink';
 import type {
-  CueState,
   LyricLine,
   LyricPage,
   PageRenderParams,
@@ -98,10 +98,6 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function roundQ(v: number, step = 0.01): number {
-  return Math.round(v / step) * step;
-}
-
 function getAnisotropy(tier: QualityTier): number {
   if (tier === 'ultra') return 16;
   if (tier === 'high') return 8;
@@ -173,57 +169,35 @@ function drawEmbossedOpeningLoops(
   ctx.restore();
 }
 
-/**
- * Renders faint indented "I'm sorry" pressure marks pressed softly into the sheet
- * during Track 1's second chorus (`embossApologyAmount > 0`).
- */
-function drawEmbossedApologyMarks(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  amount: number,
-  seed: number,
-  fontsFailed: boolean
-): void {
-  if (amount <= 0.01) return;
-  const rng = mulberry32((Math.floor(seed * 733) ^ 0x6c8e9cf5) >>> 0);
-  const scale = width / 1024;
-  const font = getFontSpec('female', fontsFailed, false);
-  const alpha = clamp(amount * 0.28, 0, 0.28);
-
-  const spots = [
-    { x: 0.16, y: 0.23, s: 1.05, r: -0.055 },
-    { x: 0.52, y: 0.36, s: 0.92, r: -0.025 },
-    { x: 0.22, y: 0.61, s: 1.15, r: -0.04 },
-    { x: 0.48, y: 0.78, s: 0.96, r: -0.03 },
-    { x: 0.31, y: 0.47, s: 0.86, r: 0.015 },
-  ];
-
+/** Actual relief is lit in the page shader. Keep a single quiet impression
+ * below the last ruled line, where the window can pick it out in raking light. */
+function pressureMap(ctx: CanvasRenderingContext2D, layout: PageLayout, page: LyricPage) {
+  const w = ctx.canvas.width, h = ctx.canvas.height;
+  const aspect = layout.heightPx / layout.widthPx;
+  ctx.clearRect(0, 0, w, h);
   ctx.save();
+  ctx.scale(1, 1 / aspect);
+  ctx.fillStyle = 'white';
+  ctx.strokeStyle = 'white';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-
-  for (let i = 0; i < spots.length; i++) {
-    const sp = spots[i];
-    const jitterX = (rng() - 0.5) * 0.04;
-    const jitterY = (rng() - 0.5) * 0.03;
-    const fSize = Math.round(58 * sp.s * scale);
-    ctx.font = `${font.weight} ${fSize}px ${font.cssFamily}`;
-
-    ctx.save();
-    ctx.translate((sp.x + jitterX) * width, (sp.y + jitterY) * height);
-    ctx.rotate(sp.r + (rng() - 0.5) * 0.02);
-
-    // Subtle debossed shadow groove
-    ctx.fillStyle = `rgba(92, 72, 46, ${(alpha * 0.88).toFixed(3)})`;
-    ctx.fillText("I'm sorry", -1.4 * scale, -1.3 * scale);
-
-    // Soft bright paper lip catch-light
-    ctx.fillStyle = `rgba(252, 240, 214, ${(alpha * 0.95).toFixed(3)})`;
-    ctx.fillText("I'm sorry", 1.5 * scale, 1.4 * scale);
-
-    ctx.restore();
-  }
-
+  ctx.lineJoin = 'round';
+  const opening = page.pageIndex === 0;
+  const phrase = opening ? 'Dear anyone,' : "I'm sorry";
+  const font = getFontSpec('female', layout.fontsFailed);
+  const last = layout.visualLines.at(-1)!;
+  const baseline = last.baselineY / layout.heightPx;
+  const watch = page.lines.some(l => l.text.includes("you're sorry"));
+  const extra = opening ? .164 : .185;
+  const y = Math.min(.894, Math.max(opening ? .8 : .76, baseline + extra));
+  const size = Math.min(.105, (y - baseline) * aspect * .69);
+  ctx.translate((opening ? .34 : .57) * w, y * aspect * h);
+  ctx.rotate(opening ? -.043 : -.082);
+  ctx.font = font.weight + ' ' + Math.max(.037, size) * w + 'px ' + font.cssFamily;
+  ctx.globalAlpha = opening ? .34 : watch ? 1 : .28;
+  ctx.lineWidth = 1.25;
+  ctx.fillText(phrase,0,0);
+  ctx.strokeText(phrase,0,0);
   ctx.restore();
 }
 
@@ -242,6 +216,8 @@ export class PageTextureRenderer {
   /** Clean stationery behind the writing hand on the active page. */
   private paperCtx: CanvasRenderingContext2D;
   public paperTexture: THREE.CanvasTexture;
+  readonly travel = new StrokeTime();
+  readonly impression = new THREE.CanvasTexture(createOffscreenCanvas(1024, 1024));
 
   private protectCanvas: HTMLCanvasElement;
   private protectCtx: CanvasRenderingContext2D;
@@ -369,18 +345,10 @@ export class PageTextureRenderer {
     return layout;
   }
 
-  private buildDirtyKey(layout: PageLayout, cue: CueState): string {
-    return [
-      layout.pageKey, layout.widthPx, layout.heightPx, layout.viewportWidth, layout.fontsFailed,
-      roundQ(cue.embossOpeningAmount, 0.035), roundQ(cue.embossApologyAmount, 0.025),
-    ].join('|');
-  }
-
   public render(params: PageRenderParams): PageTextureUpdateResult {
     const {
       page,
       trackTime,
-      cueState,
       viewportWidth,
       viewportHeight,
       qualityTier,
@@ -405,7 +373,7 @@ export class PageTextureRenderer {
       this.protectTexture.needsUpdate = true;
       this.lastProtectKey = protectKey;
     }
-    const dirtyKey = this.buildDirtyKey(layout, cueState);
+    const dirtyKey = [layout.pageKey, w, h, viewportWidth, layout.fontsFailed].join('|');
     if (
       dirtyKey === this.lastRenderKey &&
       this.colorCanvas.width === w &&
@@ -433,7 +401,12 @@ export class PageTextureRenderer {
       this.colorTexture.anisotropy = aniso;
     }
 
-    this.drawPageColor(this.colorCtx, layout, page, cueState);
+    if (page.trackId === 'track1' && (page.pageIndex === 0 || (page.displayEnd_s >= 121 && page.displayStart_s <= 147))) {
+      const paper = this.impression.image.getContext('2d');
+      if (paper) pressureMap(paper, layout, page);
+      this.impression.needsUpdate = true;
+    }
+    this.drawPageColor(this.colorCtx, layout, page);
     this.colorTexture.needsUpdate = true;
     this.lastRenderKey = dirtyKey;
     this.renderCount++;
@@ -452,7 +425,6 @@ export class PageTextureRenderer {
     ctx: CanvasRenderingContext2D,
     layout: PageLayout,
     page: LyricPage,
-    cueState: CueState
   ): void {
     const { widthPx: w, heightPx: h } = layout;
 
@@ -470,23 +442,6 @@ export class PageTextureRenderer {
       alpha: 0.385,
       drawMarginLine: false,
     });
-
-    // 3. Faint embossed opening indentations from a prior page
-    if (cueState.embossOpeningAmount > 0.01) {
-      drawEmbossedOpeningLoops(ctx, w, h, cueState.embossOpeningAmount, page.burnSeed);
-    }
-
-    // 4. Subtle debossed "I'm sorry" pressure marks (Track 1 second chorus)
-    if (cueState.embossApologyAmount > 0.01) {
-      drawEmbossedApologyMarks(
-        ctx,
-        w,
-        h,
-        cueState.embossApologyAmount,
-        page.burnSeed,
-        layout.fontsFailed
-      );
-    }
 
     // Optional script heading for first sheet of a track
     if (layout.headingText) {
@@ -524,7 +479,8 @@ export class PageTextureRenderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    for (const line of layout.visualLines) writeLine(ctx, line, layout.fontsFailed);
+    const travel = ctx === this.colorCtx && this.travel.begin(layout) ? this.travel : undefined;
+    for (const line of layout.visualLines) writeLine(ctx, line, layout.fontsFailed, travel);
 
     ctx.restore();
   }
@@ -648,7 +604,6 @@ export class PageTextureRenderer {
   public renderOutgoingSheet(
     page: LyricPage,
     trackTime: number,
-    cueState: CueState,
     widthPx: number,
     heightPx: number,
     viewportWidth: number,
@@ -678,7 +633,7 @@ export class PageTextureRenderer {
     const canvas = createOffscreenCanvas(w, h);
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      this.drawPageColor(ctx, layout, page, cueState);
+      this.drawPageColor(ctx, layout, page);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -728,6 +683,8 @@ export class PageTextureRenderer {
     this.colorTexture.dispose();
     this.paperTexture.dispose();
     this.protectTexture.dispose();
+    this.travel.texture.dispose();
+    this.impression.dispose();
     for (const tex of this.underSheetCache.values()) {
       tex.dispose();
     }

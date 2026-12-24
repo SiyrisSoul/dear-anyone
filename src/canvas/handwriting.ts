@@ -1,9 +1,16 @@
 import '@fontsource/la-belle-aurore/latin-400.css';
 import '@fontsource/reenie-beanie/latin-400.css';
+import '../styles/initial.css';
 import type { LyricLine, TrackId, VoiceKind } from '../types';
 import { hash2D } from './PaperGrain';
 
 export const FALLBACK_HAND = "'Segoe Print', 'Bradley Hand', Georgia, serif";
+
+// Canvas needs the Unicode-specific face before the first sheet is cached.
+// The ordinary script remains available if embedded fonts are disabled.
+if (typeof document !== 'undefined' && document.fonts) {
+  void document.fonts.load("400 48px 'Journal Initial'", 'I').catch(() => {});
+}
 
 export const hands = {
   female: { font: 'La Belle Aurore', backup: 'Caveat', size: 1.015, color: '#17202a' },
@@ -13,7 +20,8 @@ export const hands = {
 
 export function penFamily(voice: VoiceKind): string {
   const {font, backup} = hands[voice];
-  return "'" + font + "', '" + backup + "', " + FALLBACK_HAND;
+  const initial = voice === 'female' ? "'Journal Initial', " : '';
+  return initial + "'" + font + "', '" + backup + "', " + FALLBACK_HAND;
 }
 
 // The pen follows the dramatic beats in each stanza. Values are pressure,

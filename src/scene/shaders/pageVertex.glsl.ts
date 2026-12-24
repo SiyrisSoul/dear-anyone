@@ -35,7 +35,7 @@ uniform float uEdgeBurn;
 uniform float uBurnSeed;
 uniform float uTurnProgress;
 uniform float uIsUnderSheet;
-uniform float uIsCover;
+uniform float uLeafDepth;
 uniform float uStackOffsetZ;
 uniform sampler2D uProtectTex;
 
@@ -59,8 +59,8 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
   float deckleT = (vnoise(vec2(clampedUv.x * 24.0, uBurnSeed * 5.7 + 4.0)) - 0.5) * 0.026;
   float deckleB = (vnoise(vec2(clampedUv.x * 22.0, uBurnSeed * 7.3 + 9.0)) - 0.5) * 0.022;
 
-  float deckleX = deckleR * rightMask * (1.0 - uIsCover * 0.65);
-  float deckleY = (deckleT * topMask + deckleB * bottomMask) * (1.0 - uIsCover * 0.65);
+  float deckleX = deckleR * rightMask;
+  float deckleY = deckleT * topMask + deckleB * bottomMask;
 
   float localX = (clampedUv.x - 0.5) * uPageWidth + deckleX * 0.56;
   float localY = (clampedUv.y - 0.5) * uPageHeight + deckleY * 0.56;
@@ -74,7 +74,7 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
 
   // Burn rim curl (only on active/top sheet, never on cover or under-sheet)
   outBurnDelta = -1.0;
-  if (uIsUnderSheet < 0.5 && uIsCover < 0.5 && uBurn > 0.0005) {
+  if (uIsUnderSheet < 0.5 && uBurn > 0.0005) {
     float arrival = computeBurnArrival(clampedUv, uBurnSeed, protectVal, uEdgeBurn);
     float d = uBurn - arrival;
     outBurnDelta = d;
@@ -119,18 +119,15 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
     localX -= travel;
     localY -= travel * 0.031 * sin(t * 3.14159);
 
-    // Relax the arch in the turned part before wrapping it beneath the
-    // boards. In particular the old ink must never resurface above the desk.
+    // At the end of the sweep the actual sheet becomes the exposed verso.
+    // Retain the deckle and charred outline as its shoulder settles.
     float relaxed = smoothstep(.55, 1.62, distance);
-    z = mix(z, mix(-.043, -.22, release) + uStackOffsetZ, relaxed);
+    float unfolded = mix(z, -.043 + uStackOffsetZ, relaxed);
+    float laid = smoothstep(.56, .964, t);
+    float rim = .012 * smoothstep(-.1, .012, outBurnDelta);
+    z = mix(unfolded, versoHeight(clampedUv,uLeafDepth) + rim, laid);
     z += radius * (cos(start) - cos(angle));
-    float fold = hinge - wrapReach(t);
-    float wrap = max(0.0, fold - localX);
-    float rollRadius = mix(.78, .23, release);
-    float backAngle = min(3.14159, wrap / rollRadius);
-    float backTail = max(0.0, wrap - 3.14159 * rollRadius);
-    localX += wrap - rollRadius * sin(backAngle) + backTail;
-    z -= rollRadius * (1.0 - cos(backAngle)) + .28 * smoothstep(0.0, .35, backTail);
+    localY *= 1. - .014 * laid * smoothstep(0., .27, clampedUv.x);
   }
 
   // Distance to outer borders (used for hairline deckled edge silhouette & rim highlight)
@@ -143,7 +140,7 @@ void main() {
   vTurnAmt = clamp(uTurnProgress, 0.0, 1.0);
 
   // Sample protection mask once (guard against uninitialized black textures with fallback)
-  float protectVal = (uIsCover > 0.5 || uIsUnderSheet > 0.5) ? 0.0 : texture2D(uProtectTex, uv).r;
+  float protectVal = uIsUnderSheet > 0.5 ? 0.0 : texture2D(uProtectTex, uv).r;
   vProtect = protectVal;
 
   float burnDelta = -1.0;

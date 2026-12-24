@@ -1,4 +1,5 @@
 import type { VisualLineLayout, VisualWordSpan } from './PageTextureRenderer';
+import type { StrokeTime } from './StrokeTime';
 import { hands } from './handwriting';
 import { hash2D } from './PaperGrain';
 
@@ -33,7 +34,7 @@ function layInk(ctx: Context, text: string, em: number, pressure: number, nib: n
  * the rule and swell independently. Keep the advance of the shaped word,
  * including any kerning, as the outside limit for both ink and marker.
  */
-function printLetters(ctx: Context, {pen, width}: VisualWordSpan, em: number, top: number, bottom: number) {
+function printLetters(ctx: Context, {pen, width, x: start}: VisualWordSpan, em: number, top: number, bottom: number, travel?: StrokeTime) {
   const letters = Array.from(pen.text);
   const glyphs = letters.map(char => ctx.measureText(char));
   const fit = width / (pen.stretch * Math.max(1, glyphs.reduce((sum, g) => sum + g.width, 0)));
@@ -49,13 +50,14 @@ function printLetters(ctx: Context, {pen, width}: VisualWordSpan, em: number, to
     ctx.transform(fit * (1 + .065 * reach), .047 * lift, .13 * lean, 1 + .098 * reach, 0, 0);
     fitStroke(ctx, glyphs[i], top, bottom);
     const pressure = Math.min(1, pen.pressure + .15 * signed(12) + (i === 0 ? .06 : 0));
+    travel?.letter(ctx, letters[i], glyphs[i], 0, start + x * pen.stretch, fit * glyphs[i].width * pen.stretch, em);
     layInk(ctx, letters[i], em, Math.max(.09, pressure), .016);
     ctx.restore();
     x += fit * glyphs[i].width;
   }
 }
 
-export function writeLine(ctx: Context, line: VisualLineLayout, fallback: boolean): void {
+export function writeLine(ctx: Context, line: VisualLineLayout, fallback: boolean, travel?: StrokeTime): void {
   const {fontSize: em, voice, baselineY} = line;
   const baseline = ctx.getTransform().f + baselineY;
   const margin = em * .031 + .65;
@@ -76,7 +78,7 @@ export function writeLine(ctx: Context, line: VisualLineLayout, fallback: boolea
       ctx.globalAlpha = voice === 'whisper-cover' ? .90 : .95;
       ctx.fillText(pen.text, 0, 0);
     } else if (voice === 'male') {
-      printLetters(ctx, span, em, top, bottom);
+      printLetters(ctx, span, em, top, bottom, travel);
     } else {
       // Her continuous downstrokes collect pigment as they meet the rule.
       // Preserve the font's cursive joins, even through paired letters.
@@ -85,6 +87,15 @@ export function writeLine(ctx: Context, line: VisualLineLayout, fallback: boolea
       dip.addColorStop(.65, hands[voice].color);
       dip.addColorStop(1, '#142338');
       ctx.fillStyle = dip;
+      if (travel) {
+        let position = 0;
+        for (let i = 0; i < pen.text.length; i++) {
+          const after = ctx.measureText(pen.text.slice(0, i + 1)).width;
+          travel.letter(ctx, pen.text[i], ctx.measureText(pen.text[i]), position,
+            x + position * pen.stretch, (after - position) * pen.stretch, em);
+          position = after;
+        }
+      }
       layInk(ctx, pen.text, em, pen.pressure, .005);
     }
     ctx.restore();

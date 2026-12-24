@@ -58,6 +58,9 @@ void main() {
 const COMPOSITE_FRAG = /* glsl */ `
 uniform sampler2D uSceneTex;
 uniform sampler2D uBloomTex;
+uniform sampler2D uDepth;
+uniform vec4 uLens;
+uniform vec2 uPixel;
 uniform float uBloomStrength;
 uniform float uExposure;
 uniform float uTime;
@@ -82,6 +85,24 @@ float filmHash(vec2 p) {
 
 void main() {
   vec3 sceneCol = clamp(texture2D(uSceneTex, vUv).rgb, vec3(0.0), vec3(16.0));
+  if (uLens.w > .001) {
+    // Thin lens circle of confusion. Gather across a small circular aperture
+    // only when the paper actually leaves the calibrated plane of focus.
+    float z = texture2D(uDepth,vUv).x;
+    float distance = uLens.x * uLens.y / (uLens.y - z * (uLens.y - uLens.x));
+    float defocus = abs(1. - uLens.z / distance);
+    float radius = min(7., 65. * max(0., defocus - .014)) * uLens.w;
+    if (radius > .12) {
+      vec3 sum = sceneCol;
+      vec2 dir = vec2(1.,0.);
+      for (int i = 0; i < 12; i++) {
+        dir = mat2(-.73737,.67549,-.67549,-.73737) * dir;
+        vec2 p = dir * radius * sqrt((float(i) + .5) / 12.) * uPixel;
+        sum += texture2D(uSceneTex,vUv + p).rgb;
+      }
+      sceneCol = mix(sceneCol, sum / 13., smoothstep(.12,.75,radius));
+    }
+  }
   vec3 bloomCol = clamp(texture2D(uBloomTex, vUv).rgb, vec3(0.0), vec3(8.0));
 
   vec3 hdr = (sceneCol + bloomCol * uBloomStrength) * uExposure;
@@ -201,6 +222,9 @@ export class HdrPostComposer {
       uniforms: {
         uSceneTex: { value: null },
         uBloomTex: { value: null },
+        uDepth: { value: null },
+        uLens: { value: new THREE.Vector4() },
+        uPixel: { value: new THREE.Vector2() },
         uBloomStrength: { value: 0.42 },
         uExposure: { value: 1.05 },
         uTime: { value: 0 },
@@ -249,6 +273,7 @@ export class HdrPostComposer {
 
     for (const s of candidateSamples) {
       const candidate = createHalfFloatTarget(this.width, this.height, s, true);
+      candidate.depthTexture = new THREE.DepthTexture(this.width, this.height, THREE.UnsignedIntType);
       if (this.checkTargetComplete(candidate)) {
         sceneTarget = candidate;
         chosenSamples = s;
@@ -314,9 +339,11 @@ export class HdrPostComposer {
 
   public render(
     scene: THREE.Scene,
-    camera: THREE.Camera,
+    camera: THREE.PerspectiveCamera,
     timeSec: number,
     bloomStrength = 0.42,
+    focusDistance = 0,
+    aperture = 0,
   ): void {
     if (!this.isAvailable || !this.sceneRT || !this.bloomRT_A || !this.bloomRT_B) {
       this.renderer.render(scene, camera);
@@ -361,6 +388,11 @@ export class HdrPostComposer {
     this.compositeMat.uniforms.uBloomTex.value = this.bloomRT_A.texture;
     this.compositeMat.uniforms.uBloomStrength.value = bloomStrength;
     this.compositeMat.uniforms.uTime.value = timeSec;
+    const u = this.compositeMat.uniforms;
+    u.uDepth.value = this.sceneRT.depthTexture;
+    u.uLens.value.set(camera.near, camera.far, focusDistance, aperture);
+    const scale = Math.max(1, Math.min(this.width, this.height) / 960);
+    u.uPixel.value.set(scale / this.width, scale / this.height);
 
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.quadScene, this.quadCam);

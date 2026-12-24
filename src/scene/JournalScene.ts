@@ -15,6 +15,7 @@ import {
 } from './JournalGeometry';
 import { cameraBeat } from '../director/CameraBeats';
 import { makeCover } from './ClothCover';
+import { makeTurnedLeaves } from './TurnedLeaves';
 import { Marker } from '../canvas/Highlighter';
 import { frameJournal, type Insets } from './Framing';
 import { DeskEnvironment } from './DeskEnvironment';
@@ -105,7 +106,6 @@ function createPageMaterial(
   pageGeoUniforms: {
     pageTex: THREE.Texture;
     protectTex: THREE.Texture;
-    isCover: number;
     stackOffsetZ: number;
     qualityTier: QualityTier;
     hdrEnabled: boolean;
@@ -126,6 +126,9 @@ function createPageMaterial(
       uPageHeight: { value: PAGE_HEIGHT },
       uPageTex: { value: pageGeoUniforms.pageTex },
       uBlankTex: { value: pageGeoUniforms.pageTex },
+      uStrokeTime: { value: pageGeoUniforms.protectTex },
+      uImpression: { value: pageGeoUniforms.protectTex },
+      uPressure: { value: 0 },
       uTitleArt: { value: pageGeoUniforms.pageTex },
       uPlate: { value: new THREE.Vector2() },
       uReply: { value: 0 },
@@ -138,15 +141,14 @@ function createPageMaterial(
       uTurnProgress: { value: 0 },
       uIncomingTurnShadow: { value: 0 },
       uIsUnderSheet: { value: 0.0 },
-      uIsCover: { value: pageGeoUniforms.isCover },
-      uCoverEdgeFade: { value: 0.0 },
+      uLeafDepth: { value: 0 },
       uStackOffsetZ: { value: pageGeoUniforms.stackOffsetZ },
       uWindowOffset: { value: 0 },
       uDew: { value: 0 },
       uLightShaftAngle: { value: -0.58 },
       uLightShaftWarmth: { value: 0.85 },
       uAmbientCoolness: { value: 0.3 },
-      uCoverAlignBlend: { value: pageGeoUniforms.isCover > 0.5 ? 1.0 : 0.0 },
+      uCoverAlignBlend: { value: 0.0 },
       uTwinFlameWarmth: { value: 0.0 },
       uAudioEnergy: { value: 0.0 },
       uTurtleVis: { value: 0.0 },
@@ -189,6 +191,8 @@ export class JournalScene {
   private readonly activePageMat: THREE.ShaderMaterial;
   private readonly turningOutMesh: THREE.Mesh;
   private readonly turningOutMat: THREE.ShaderMaterial;
+  private readonly turned = new THREE.Group();
+  private readonly oldLeaves: ReturnType<typeof makeTurnedLeaves>;
   private readonly coverMesh: THREE.Mesh;
   private readonly coverMat: THREE.ShaderMaterial;
   private coverTexture: THREE.Texture | null = null;
@@ -203,6 +207,9 @@ export class JournalScene {
   private study?: KeepsakeStudy;
   private inspecting = false;
   private readonly propPoint = new THREE.Vector3();
+  private readonly focalPoint = new THREE.Vector3();
+  private focusWeight = 0;
+  private focusGlass = false;
   private readonly smoke: SmokeSystem;
   private readonly embers: EmberSystem;
 
@@ -388,7 +395,7 @@ export class JournalScene {
         uIncomingTurnShadow: { value: 0 },
         uIsUnderSheet: { value: 1.0 },
         uSettle: { value: 0.0 },
-        uIsCover: { value: 0.0 },
+        uLeafDepth: { value: 0 },
         uStackOffsetZ: { value: -0.01 },
         uProtectTex: { value: this.fallbackProtectTex },
         uUnderTex: { value: this.fallbackPaperTex },
@@ -412,7 +419,6 @@ export class JournalScene {
     this.activePageMat = createPageMaterial({
       pageTex: this.fallbackPaperTex,
       protectTex: this.fallbackProtectTex,
-      isCover: 0.0,
       stackOffsetZ: 0.0,
       qualityTier,
       hdrEnabled: this.useHdrPipeline,
@@ -426,7 +432,6 @@ export class JournalScene {
     this.turningOutMat = createPageMaterial({
       pageTex: this.fallbackPaperTex,
       protectTex: this.fallbackProtectTex,
-      isCover: 0.0,
       stackOffsetZ: 0.016,
       qualityTier,
       hdrEnabled: this.useHdrPipeline,
@@ -435,7 +440,10 @@ export class JournalScene {
     this.turningOutMesh.name = 'journal-turning-out-page';
     this.turningOutMesh.renderOrder = 6;
     this.turningOutMesh.visible = false;
-    this.journalRoot.add(this.turningOutMesh);
+    this.turningOutMesh.frustumCulled = false;
+    this.oldLeaves = makeTurnedLeaves(this.fallbackPaperTex, this.useHdrPipeline);
+    this.turned.add(this.oldLeaves, this.turningOutMesh);
+    this.journalRoot.add(this.turned);
 
     const cover = makeCover(this.fallbackPaperTex, this.useHdrPipeline);
     this.coverMesh = cover;
@@ -558,6 +566,7 @@ export class JournalScene {
     const v = enabled ? 1.0 : 0.0;
     this.activePageMat.uniforms.uHdrPipeline.value = v;
     this.turningOutMat.uniforms.uHdrPipeline.value = v;
+    this.oldLeaves.material.uniforms.uHdrPipeline.value = v;
     this.underPageMat.uniforms.uHdrPipeline.value = v;
     this.coverMat.uniforms.uHdrPipeline.value = v;
     this.deskEnv.setHdrPipeline(enabled);
@@ -631,7 +640,10 @@ export class JournalScene {
     marker.script.z = 1 - marker.grid.x + marker.script.x * (pin - .5) - width * .087 / marker.grid.w;
   }
 
-  public setPaperTexture(paperTex: THREE.Texture) {
+  public setPaperTexture(paperTex: THREE.Texture, strokeTime: THREE.Texture, impression: THREE.Texture) {
+    this.activePageMat.uniforms.uImpression.value = impression;
+    this.activePageMat.uniforms.uStrokeTime.value = strokeTime;
+    this.oldLeaves.material.uniforms.uPaper.value = paperTex;
     this.activePageMat.uniforms.uBlankTex.value = paperTex;
   }
 
@@ -735,6 +747,11 @@ export class JournalScene {
     );
     this.coverMesh.rotation.y = -Math.PI * eased + .036 * eased;
     this.coverMesh.visible = this.coverLoaded;
+    // Carry the left block around the same hinge while closing the book.
+    const a = this.coverMesh.rotation.y + Math.PI - .036;
+    this.turned.rotation.y = a;
+    this.turned.position.set(this.coverMesh.position.x + 2.203 * Math.cos(a) + .133 * Math.sin(a),
+      0, this.coverMesh.position.z + .133 * Math.cos(a) - 2.203 * Math.sin(a));
   }
 
   private readonly hitRay = new THREE.Raycaster();
@@ -798,6 +815,8 @@ export class JournalScene {
     const beat = performance ? cameraBeat(performance, heightScale, widthInWorld / PAGE_WIDTH) : null;
     const weight = beat ? opened * (1 - THREE.MathUtils.smoothstep(this.drawerWidth, 0, 420)) : 0;
     const approach = (beat?.approach ?? 0) * weight;
+    this.focusWeight = (beat?.focus ?? 0) * weight;
+    this.focusGlass = performance?.trackId === 'track2';
     const focusX = lerp(center + offsetX * (.09 + room * .36) + (beat?.east ?? 0) * PAGE_WIDTH * weight, .566, entry);
     const focusY = lerp(.018 + offsetY * .37 + (beat?.rise ?? 0) * scaleY * PAGE_HEIGHT * weight, .092, entry);
     const focusZ = lerp(.05, .2285, entry);
@@ -818,7 +837,7 @@ export class JournalScene {
     this.camera.setViewOffset(w, h, (this.drawerWidth + insets.right - insets.left) * .5 * (1 - entry), (bottom - insets.top) * .5 * (1 - entry), w, h);
     this.journalRoot.rotation.z = lerp(lerp(.062,.042,opened) + roll, .153, entry);
     this.pageStack.group.scale.y = this.binding.group.scale.y = this.activePageMesh.scale.y =
-      this.underPageMesh.scale.y = this.turningOutMesh.scale.y = this.coverMesh.scale.y = scaleY;
+      this.underPageMesh.scale.y = this.turned.scale.y = this.coverMesh.scale.y = scaleY;
     this.embers.points.scale.y = this.smoke.group.scale.y = scaleY;
     this.deskEnv.setBookSize(scaleY, 0.30, widthInWorld);
     this.turtle.setPageScale(scaleY);
@@ -968,7 +987,15 @@ export class JournalScene {
 
     const insideOpen = this.coverTurnProgress > 0.001 || !this.coverLoaded;
     this.underPageMesh.visible = this.activePageMesh.visible = insideOpen;
-    this.turningOutMesh.visible = insideOpen && hasOutgoing && turnOutProg < 0.999;
+    this.turned.visible = insideOpen && cueState.pageIndex > 0;
+    this.turningOutMesh.visible = this.outgoingColorTex !== null;
+    this.oldLeaves.visible = cueState.pageIndex > 1;
+    const depth = .066 * (1 - Math.exp(-.097 * cueState.pageIndex));
+    outU.uLeafDepth.value = depth;
+    const older = this.oldLeaves.material.uniforms;
+    older.uDepth.value = depth;
+    older.uTurning.value = turnOutProg;
+    older.uCool.value = blueHour;
 
     // Active sheet ALWAYS sits rock-solid flat (uTurnProgress = 0)
     activeU.uBurn.value = cueState.burnAmount;
@@ -977,6 +1004,7 @@ export class JournalScene {
     activeU.uTime.value = effTime;
     activeU.uTurnProgress.value = 0.0;
     activeU.uSettle.value = cueState.cornerSettle;
+    activeU.uPressure.value = Math.max(cueState.embossOpeningAmount, cueState.embossApologyAmount);
     activeU.uDew.value = this.marker.script.x ? THREE.MathUtils.smoothstep(cueState.time, 133.1, 134.54) : cueState.teardropAlpha;
     outU.uDew.value = this.outgoingMarker.script.x ? 1 : 0;
     activeU.uIncomingTurnShadow.value = Math.max(turnOutProg, this.coverMat.uniforms.uTurnProgress.value % 1);
@@ -992,7 +1020,7 @@ export class JournalScene {
     activeU.uLightDir.value.set(lightDirX, lightDirY);
 
     // Turning-out sheet N-1 curling gracefully away to the left
-    outU.uTurnProgress.value = turnOutProg;
+    outU.uTurnProgress.value = hasOutgoing ? turnOutProg : 1;
     outU.uIncomingTurnShadow.value = 0.0;
     outU.uTime.value = effTime;
     outU.uLightShaftAngle.value = beamAngle;
@@ -1042,12 +1070,11 @@ export class JournalScene {
       cueState.twinFlameWarmth,
       cueState.turtlePosOffset,
       effTime,
-      turnOutProg,
     );
 
     // 6. Update 1:1 "YOU'RE TURTLEY AWESOME" keepsake card resting on right walnut desk
     const cardVis = cueState.turtleCardVisibility * coverOpenMask;
-    this.turtleCard.update(cardVis, cueState.lightShaftWarmth, cueState.turtleLift, turnOutProg);
+    this.turtleCard.update(cardVis, cueState.lightShaftWarmth, cueState.turtleLift);
 
     // 7. Update floating dust motes, smoke wisps & HDR ember flecks
     const fxScale = coverOpenMask;
@@ -1104,7 +1131,20 @@ export class JournalScene {
     const scene = insert?.scene ?? this.scene;
     const camera = insert?.camera ?? this.camera;
     if (this.useHdrPipeline && this.hdrComposer) {
-      this.hdrComposer.render(scene, camera, this.lastTimeSec, insert ? .29 : this.lastBloomStrength);
+      const focus = insert ? 0 : this.focusWeight;
+      let distance = 0;
+      if (focus > .001) {
+        // Resolve the focal distance from the same physical point a camera
+        // assistant would mark, including the listener's current parallax.
+        camera.updateMatrixWorld();
+        const target = this.focusGlass ? this.turtle.group : this.activePageMesh;
+        if (this.focusGlass) this.focalPoint.set(0, 0, .17);
+        else this.focalPoint.set(.25, -1.08, .106);
+        target.localToWorld(this.focalPoint);
+        distance = -this.focalPoint.applyMatrix4(camera.matrixWorldInverse).z;
+      }
+      this.hdrComposer.render(scene, camera, this.lastTimeSec,
+        insert ? .29 : this.lastBloomStrength, distance, focus * (this.focusGlass ? .165 : 1));
     } else {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.render(scene, camera);
@@ -1126,6 +1166,8 @@ export class JournalScene {
     this.pageGeo.dispose();
     this.activePageMat.dispose();
     this.turningOutMat.dispose();
+    this.oldLeaves.geometry.dispose();
+    this.oldLeaves.material.dispose();
     this.underPageMat.dispose();
     this.coverMesh.geometry.dispose();
     this.coverMat.dispose();

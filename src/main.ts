@@ -295,10 +295,7 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  const tilt = new DeskTilt(status => {
-    controls.setTilt(status);
-    if (status === 'denied') controls.showNotice('Tilt is unavailable. You can still use touch controls.', 4000);
-  }, (x, y) => {
+  const tilt = new DeskTilt(status => controls.setTilt(status), (x, y) => {
     scene.setTilt(x, y);
     wake(900);
   });
@@ -687,13 +684,14 @@ async function bootstrap(): Promise<void> {
     layInk(scene.marker.ink, activePage, texResult.layout, currentTime, reducedMotion);
     const title = texResult.layout.visualLines[0];
     scene.setSalutation(title.x / widthPx, title.width / widthPx);
-    scene.setPaperTexture(pageRenderer.paperTexture);
+    scene.setPaperTexture(pageRenderer.paperTexture, pageRenderer.travel.texture, pageRenderer.impression);
     scene.setActivePageTextures(texResult.colorTexture, texResult.protectTexture, activePage.burnSeed,
       trackId === 'track2' && activePage.displayEnd_s >= 155.8);
 
-    // Zero-pop outgoing page curling layer when transitioning into activePage
-    if (cueState.outgoingPageIndex !== null) {
-      const outPage = transcript.pages[cueState.outgoingPageIndex];
+    // Keep the actual curled leaf after it settles. Seeking directly to a
+    // later stanza must give the same verso as watching the whole turn.
+    if (pageIndex > 0) {
+      const outPage = transcript.pages[pageIndex - 1];
       if (outPage) {
         const outKey = `${outPage.trackId}-${outPage.pageIndex}-${widthPx}-${heightPx}-${viewportWidth}-${pageRenderer.fontsFailed}`;
         if (outKey !== lastOutgoingPageKey) {
@@ -707,7 +705,6 @@ async function bootstrap(): Promise<void> {
           const outTex = pageRenderer.renderOutgoingSheet(
             outPage,
             outPage.displayEnd_s,
-            outCue,
             widthPx,
             heightPx,
             viewportWidth,
@@ -729,7 +726,7 @@ async function bootstrap(): Promise<void> {
           lastOutgoingPageKey = outKey;
         }
       }
-    } else if (lastOutgoingPageKey !== '') {
+    } else {
       scene.setOutgoingPageState(null, null, 0, 0, 0);
       lastOutgoingPageKey = '';
     }

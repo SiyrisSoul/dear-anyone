@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { keepsakeLift } from './keepsakeLift';
 import { DESK_Z } from './DeskEnvironment';
 import { getPageSurfacePointAndNormal, pageSurfaceHeight } from './JournalGeometry';
 
@@ -655,12 +654,12 @@ export class TurtleCard {
     this.shadowScale = heightScale;
   }
 
-  public update(visibility: number, warmth = 0, liftHeight = 0, turnProgress = 0): void {
+  public update(visibility: number, warmth = 0, liftHeight = 0): void {
     this.group.visible = visibility > 0.01;
     if (!this.group.visible) return;
     const eased = THREE.MathUtils.smoothstep(visibility, 0, 1);
     const lift = this.onPage ? liftHeight : 0;
-    const height = keepsakeLift(lift, turnProgress);
+    const height = THREE.MathUtils.clamp(lift, 0, 1) * .62;
     this.group.position.copy(this.basePos);
     this.group.position.x += (1 - eased) * (this.onPage ? 0.04 : 0.13) - height * 0.115;
     this.group.position.z += (1 - eased) * 0.032 + height;

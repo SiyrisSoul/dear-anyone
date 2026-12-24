@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { castCharm, LIGHT_SIZE, type CharmSurface } from './charmCasting';
-import { keepsakeLift } from './keepsakeLift';
 import type { QualityTier } from '../types';
 import { getPageSurfacePointAndNormal } from './JournalGeometry';
 
@@ -634,7 +633,6 @@ export class GlassTurtle {
     twinFlameWarmth: number,
     posOffset?: { du: number; dv: number; rotZ: number },
     _timeSec?: number,
-    turnProgress = 0,
   ): void {
     const vis = THREE.MathUtils.clamp(visibility, 0, 1);
     if (vis <= 0.002) {
@@ -655,11 +653,11 @@ export class GlassTurtle {
     const scale = this.baseScale * (0.88 + 0.12 * easedVis);
     this.innerGroup.scale.set(scale, scale, scale);
 
-    // Rise along the page normal as the paper peels away.
+    // Settle onto the backing page once, independent of later turns.
     const lift = THREE.MathUtils.clamp(liftHeight, 0, 1);
     const arcTilt = Math.sin(lift * Math.PI) * 0.08;
 
-    this.innerGroup.position.z = (1.0 - easedVis) * 0.06 + keepsakeLift(lift, turnProgress);
+    this.innerGroup.position.z = (1.0 - easedVis) * 0.06 + lift * .62;
     this.innerGroup.rotation.set(arcTilt * 0.65, -arcTilt, this.baseRotZ + rotOffset);
 
     const glow = glowBoost + twinFlameWarmth * 0.45;

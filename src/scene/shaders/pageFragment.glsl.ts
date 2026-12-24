@@ -12,6 +12,9 @@ ${DEW_GLSL}
 
 uniform sampler2D uProtectTex;
 uniform sampler2D uBlankTex;
+uniform sampler2D uStrokeTime;
+uniform sampler2D uImpression;
+uniform float uPressure;
 uniform sampler2D uTitleArt;
 uniform vec2 uPlate;
 uniform float uBurn;
@@ -26,8 +29,6 @@ uniform float uAmbientCoolness;
 uniform float uCoverAlignBlend;
 uniform float uTwinFlameWarmth;
 uniform float uAudioEnergy;
-uniform float uIsCover;
-uniform float uCoverEdgeFade;
 uniform float uTurtleVis;
 uniform float uHeightScale;
 uniform float uTurtleLift;
@@ -60,7 +61,7 @@ vec2 safeNormalize2(vec2 v, vec2 fallback) {
 
 void main() {
   vec2 uv = clamp(vUv, 0.0, 1.0);
-  float edge = paperEdge(uv, uBurnSeed, uIsCover);
+  float edge = paperEdge(uv, uBurnSeed, 0.);
   float note = noteEdge(uv) + (vnoise(uv * 276. + uBurnSeed) - .5) * .0021;
   if (edge < 0.0 || (uReply > 1.5 && note < 0.)) discard;
 
@@ -98,15 +99,18 @@ void main() {
     int i = int(inkRow(inkUV));
     float nib = uInk[i];
     if (nib < 1.1) {
-      float em = uStrokes[i].z;
-      float dy = 1. - uv.y - (uGrid.x + float(i) * uGrid.y);
+      float em = uStrokes[i].z * uGrid.w;
+      // Measure time along the strokes, including the return around a
+      // loop. Both maps follow the same non-rigid warp over the fibres.
+      float travel = (texture2D(uStrokeTime,inkUV).r * 255. - 128.) / 116.;
       float spread = vnoise(uv * vec2(493., 231.)) - .5;
-      float x = nib - uv.x - dy * .28 + spread * em * .31;
-      float edgeWidth = .25 * em;
+      float x = nib - inkUV.x - em * (travel + spread * .028);
+      float edgeWidth = .046 * em;
       float stain = smoothstep(-edgeWidth,edgeWidth,x);
       vec3 blank = texture2D(uBlankTex,inkUV).rgb;
       albedo = mix(blank,albedo,stain);
-      albedo.b += .023 * (1. - smoothstep(0.,em,abs(x))) * (1. - smoothstep(.06,.23,albedo.g));
+      float wet = (1. - smoothstep(0.,.7 * em,abs(x))) * (1. - smoothstep(.06,.23,albedo.g));
+      albedo += wet * vec3(.009,.017,.033) * (.72 + spread);
     }
   }
 
@@ -124,6 +128,13 @@ void main() {
   float fibres = vnoise(vec2(stock.x * 388.0, stock.y * 734.0)) - 0.5;
   float sizing = vnoise(FBM_ROT * stock * 33.0 + uBurnSeed) - 0.5;
   float relief = ((tooth - 0.5) * 0.16 + fibres * 0.115 + sizing * 0.034);
+  if (gl_FrontFacing && uPressure > .001 && uv.y < .44) {
+    vec2 p = uv + (tooth - .5) * .00065;
+    vec2 stepUV = uLightDir * vec2(.00138, .00138 / uHeightScale);
+    float depth = texture2D(uImpression,p).a;
+    float grad = texture2D(uImpression,p+stepUV).a - texture2D(uImpression,p-stepUV).a;
+    relief += uPressure * (grad * .39 - .082 * depth) * (.82 + .28 * tooth);
+  }
   if (gl_FrontFacing) albedo = drawMarker(albedo, uv, tooth);
   float inkSmooth = 1.0 - smoothstep(0.018, 0.135, albedo.g);
 
@@ -185,13 +196,22 @@ void main() {
     float cylinder = smoothstep(-.10, .80, N.x);
     float sheen = exp(-37. * (N.x-.59) * (N.x-.59)) * smoothstep(0., .4, N.z);
     col = col * (1. - .57 * cylinder) + vec3(.245,.177,.091) * sheen;
-    col *= smoothstep(-.53, .28, vWorldPos.z);
+    // A moving sheet transmits the window. Once on the left board the
+    // paper only catches a broad, indirect pool of reflected desk light.
+    float laid = smoothstep(.59, .936, vTurnAmt);
+    float reach = .58 + .42 * smoothstep(.0,.54,uv.y + .25 * uv.x + .24 * foliage);
+    float seam = .18 + .82 * smoothstep(.0,.153,uv.x);
+    float shoulder = exp(-123. * (uv.x - .166) * (uv.x - .166));
+    vec3 wash = mix(vec3(.204,.167,.124),vec3(.066,.129,.201),blueHour);
+    vec3 back = albedo * wash * (.66 + .53 * shoulder + .17 * sunShaft) * reach * seam;
+    back *= (1. + 1.2 * relief) * (.68 + .32 * smoothstep(0.,.014,edge));
+    col = mix(col * smoothstep(-.53, .28, vWorldPos.z), back, laid);
   } else if (vTurnAmt > .03) {
     col *= 1. - vec3(.68,.64,.56) * flapShadow(vTurnAmt,uv);
   }
   // Ink skips over the raised fibre tips. Keep its deepest strokes blue-black.
   col += vec3(0.006, 0.008, 0.011) * inkSmooth * smoothstep(0.32, 0.94, tooth);
-  col += spec * vec3(0.9, 0.75, 0.52) * sunShaft * (1.0 - inkSmooth * 0.83);
+  if (gl_FrontFacing) col += spec * vec3(0.9, 0.75, 0.52) * sunShaft * (1.0 - inkSmooth * 0.83);
   float bevel = 1.0 - smoothstep(0.0004, 0.0034, edge);
   col += vec3(1.0, 0.73, 0.34) * bevel * (0.21 + 0.56 * tooth) * smoothstep(0.72, 1.6, uv.x + uv.y);
 

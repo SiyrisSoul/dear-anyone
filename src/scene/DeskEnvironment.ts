@@ -109,7 +109,7 @@ void main() {
   if (uTurning > .20 && uTurning < .96) {
     float axis = bendAxis(uTurning, p.y / (4. * uBook.x) + .5);
     float lip = 4. * (2. * axis - 1.) + 3.14159 * bendRadius(uTurning);
-    float reach = min(-lip,wrapReach(uTurning)+.55);
+    float reach = min(-lip,4.18);
     float shadow = smoothstep(-.67,-.12, p.x + 2. + reach)
       * (1. - smoothstep(1.92,2.25,abs((p.y+.46)/uBook.x)));
     float trailing = 4. * max(0.,axis) - 2. + bendRadius(uTurning);

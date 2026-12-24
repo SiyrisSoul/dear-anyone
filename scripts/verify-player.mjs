@@ -44,6 +44,91 @@ const playing = (page, track) => page.waitForFunction(id => {
   return !s.paused && s.trackId === id && s.time > 0;
 }, track);
 
+async function arrival(browser, url, mobile) {
+  const viewport = mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 };
+  const page = await browser.newPage({
+    viewport, isMobile: mobile, hasTouch: mobile, reducedMotion: 'no-preference',
+  });
+  monitor(page);
+  if (mobile) await page.addInitScript(() => {
+    // Model an iOS-style permission prompt without requesting a real sensor.
+    // Desktop WebKit enables tap events but still reports zero touch points.
+    if (!navigator.maxTouchPoints) Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+    window.tiltRequests = 0;
+    Object.defineProperty(window, 'DeviceOrientationEvent', {
+      configurable: true,
+      value: class {
+        static async requestPermission() {
+          return ++window.tiltRequests === 1 ? 'denied' : 'granted';
+        }
+      },
+    });
+  });
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.boot-curtain.is-exposing:not(.is-done)', { state: 'attached' });
+  assert.ok(await page.locator('.cover-overlay').evaluate(el => el.inert), 'index stays inert during arrival');
+  if (mobile) await page.touchscreen.tap(viewport.width / 2, viewport.height / 2);
+  else await page.keyboard.press('Space');
+  // A full arrival takes over two seconds. The first input must finish it
+  // without falling through to the same gesture's playback action.
+  await page.waitForSelector('.boot-curtain.is-done', { state: 'attached', timeout: 1000 });
+  const skipped = await state(page);
+  assert.ok(skipped.mode === 'cover' && skipped.paused, 'skipping should leave a silent, closed journal');
+  assert.ok(await action(page, 'open-journal').isVisible(), 'index appears on skip');
+  if (useWebKit) await page.keyboard.press('m');
+  const canvas = page.locator('.journal-stage canvas');
+  await canvas.click({ position: { x: 5, y: 5 } });
+  assert.equal((await state(page)).mode, 'cover', 'the bare desk is outside the book hit area');
+  if (mobile) await canvas.tap();
+  else await canvas.click();
+  await playing(page, 'track1');
+  if (mobile) await verifyTilt(page);
+  await page.close();
+  console.log('PASS', mobile ? 'tap skip, cover hit area and opt-in tilt' : 'keyboard skip and cover hit area');
+}
+
+async function verifyTilt(page) {
+  // Count actual readings, including after revocation, without peeking at
+  // internal listener state or relying on a particular camera position.
+  const sample = (beta, gamma) => page.evaluate(([beta, gamma]) => {
+    let reads = 0;
+    const event = new Event('deviceorientation');
+    Object.defineProperties(event, {
+      beta: { get: () => { reads++; return beta; } },
+      gamma: { value: gamma },
+    });
+    window.dispatchEvent(event);
+    return reads;
+  }, [beta, gamma]);
+  const tilt = action(page, 'toggle-tilt');
+  const motion = action(page, 'toggle-motion');
+  const warning = page.locator('.ui-notice').filter({ hasText: /tilt/i });
+  await action(page, 'toggle-play').tap();
+  await action(page, 'toggle-calibration').tap();
+  assert.equal(await page.evaluate(() => window.tiltRequests), 0, 'no request without consent');
+  assert.equal(await sample(30, 0), 0, 'sensor idle before opt-in');
+  await tilt.tap();
+  await warning.waitFor();
+  assert.match(await tilt.textContent(), /retry/i);
+  assert.equal(await sample(30, 0), 0, 'denial keeps sensor off');
+  await tilt.tap();
+  assert.equal(await page.evaluate(() => window.tiltRequests), 2);
+  assert.ok(await tilt.isDisabled(), 'grant waits for the first reading');
+  await sample(null, 0);
+  assert.equal(await tilt.getAttribute('aria-pressed'), 'false', 'ignore empty sensor data');
+  assert.equal(await sample(30, 0), 1, 'calibrate the neutral pose');
+  assert.equal(await tilt.getAttribute('aria-pressed'), 'true');
+  assert.ok(await warning.isHidden(), 'a successful retry clears the old denial notice');
+  assert.equal(await sample(36, -8), 1, 'deliver a change in orientation');
+  await motion.tap();
+  assert.ok((await state(page)).reducedMotion && await tilt.isDisabled());
+  assert.equal(await tilt.getAttribute('aria-pressed'), 'false');
+  assert.equal(await sample(36, -8), 0, 'reduced motion disconnects the sensor');
+  await motion.tap();
+  assert.ok(await tilt.isEnabled());
+  assert.equal(await sample(36, -8), 0, 'tilt requires a new opt-in');
+}
+
 async function checkTargets(page, scope) {
   const issues = await page.locator(scope).evaluate(root => {
     const errors = [];
@@ -286,6 +371,8 @@ let browser;
 try {
   browser = await launch();
   console.log(useWebKit ? 'WebKit' : 'Chromium', url);
+  await arrival(browser, url, false);
+  await arrival(browser, url, true);
   await keyboard(browser, url);
   await touch(browser, url);
   await endings(browser, url);

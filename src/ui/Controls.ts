@@ -991,6 +991,9 @@ export class Controls {
   }
 
   public setTilt(state: TiltState): void {
+    const warning = 'Tilt is unavailable. You can still use touch controls.';
+    if (state === 'denied' && this.tilt !== 'denied') this.showNotice(warning, 4000);
+    else if ((state !== 'denied' || this.reducedMotion) && this.noticeTextEl.textContent === warning) this.hideNotice();
     this.tilt = state;
     const enabled = state === 'on' && !this.reducedMotion;
     this.tiltBtn.hidden = state === 'unavailable';

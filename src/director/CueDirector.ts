@@ -93,7 +93,7 @@ function computeTrack1CueState(
       : 0.78 * (1 - smoothstep(14.03, 24.0, t));
 
   // Second chorus: embossed "I'm sorry" pressure marks peak around "You never said you're sorry".
-  const embossApologyAmount = pulse(121.15, 131.36, 139.0, 146.5, t);
+  const embossApologyAmount = pulse(121.15, 131.36, 144.51, 146.5, t);
 
   // Strictly monotonic burn physics per sheet across Track 1.
   let burnAmount = 0;

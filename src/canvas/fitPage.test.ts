@@ -5,7 +5,8 @@ import { buildTrackTranscript } from '../lyrics/alignment';
 import { computeCueState } from '../director/CueDirector';
 import { readingPages } from '../lyrics/readingPages';
 import { frameJournal, pageTextureSize } from '../scene/Framing';
-import { keepsakeLift } from '../scene/keepsakeLift';
+import { layInk } from '../director/InkDirector';
+import { cameraBeat } from '../director/CameraBeats';
 import type { LyricPage } from '../types';
 import { fitPage } from './fitPage';
 import { computeWordSweepProgress, Marker, MAX_MARKS } from './Highlighter';
@@ -174,11 +175,55 @@ describe('journal typesetting', () => {
     }
   });
 
-  it('clears the travelling page and settles for the final line', () => {
-    for (let t = 0.08; t <= 0.65; t += 0.01) {
-      expect(keepsakeLift(Math.sin(Math.PI * t) * 0.85, t)).toBeGreaterThan(0.87);
+  it('keeps the keepsakes grounded as the shorter notes turn', () => {
+    const transcript = readingPages(tracks[1], () => true);
+    for (const sheet of transcript.pages) {
+      if (sheet.start_s < 160.8) continue;
+      for (const delay of [0, .1, .4, .71, 1.12]) {
+        const cue = computeCueState('track2', sheet.displayStart_s + delay, sheet, .4, false);
+        expect(cue.turtleLift).toBe(0);
+        expect(cue.turtleVisibility).toBe(1);
+        expect(cue.turtleCardVisibility).toBe(1);
+      }
     }
-    expect(keepsakeLift(0, 0.5)).toBe(0);
-    expect(keepsakeLift(0, 1)).toBe(0);
+  });
+
+  it('leaves the opening, final question, name and reply unwritten until their entrance', () => {
+    const check = (page: LyricPage) => {
+      const layout = fitPage(measure as unknown as CanvasRenderingContext2D,
+        page, 'cues', 1536, 1536, 768, false, () => ({cssFamily: 'serif', weight: 400}));
+      const marker = new Marker();
+      return (time: number, reduced = false) => {
+        marker.update(layout, time, false);
+        layInk(marker.ink, page, layout, time, reduced);
+        return Array.from(marker.ink.slice(0, layout.visualLines.length));
+      };
+    };
+    const intro = check(tracks[0].pages[0]);
+    expect(intro(1.12).every(x => x < 0)).toBe(true);
+    expect(intro(5).some(x => x > 0)).toBe(true);
+    expect(intro(13.1).every(x => x > 1)).toBe(true);
+    const name = check(tracks[1].pages.find(p => p.lines[0].text === 'Nicole.')!);
+    const question = check(tracks[0].pages.at(-1)!);
+    const reply = check(tracks[1].pages.at(-1)!);
+    for (const reduced of [true, false]) {
+      expect(name(244.9, reduced).slice(1).every(x => x < 0)).toBe(true);
+      expect(question(250.32, reduced).at(-1)).toBeLessThan(0);
+      expect(question(252.24, reduced).at(-1)).toBeGreaterThan(1);
+      expect(reply(271.17, reduced).at(-1)).toBeLessThan(0);
+      expect(reply(272.36, reduced).at(-1)).toBeGreaterThan(1);
+      expect(reply(271.17, reduced).at(-1)).toBeLessThan(0);
+    }
+  });
+
+  it('resolves focus from the song clock and keeps fine detail in short frames', () => {
+    const first = tracks[0].pages.find(p => p.lines.some(l => l.text.includes("you're sorry")))!;
+    const lens = (t: number) => cameraBeat(computeCueState('track1', t, first, .31, false), .66, 1.84);
+    const peak = lens(144.66);
+    expect(peak.focus).toBeGreaterThan(.95);
+    expect(lens(142).focus).toBeLessThan(.28);
+    expect(lens(149).focus).toBe(0);
+    expect(lens(144.66)).toEqual(peak);
+    expect(peak.approach).toBeLessThan(.86);
   });
 });
