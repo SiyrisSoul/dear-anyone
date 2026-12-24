@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#061215" />
+    <meta name="color-scheme" content="dark" />
+    <title>Dear Anyone — Static Edition</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23061215'/%3E%3Crect x='5' y='4' width='22' height='24' rx='1' fill='%23278896'/%3E%3Crect x='9' y='4' width='1' height='24' fill='%23061215' opacity='0.45'/%3E%3Crect x='14' y='13' width='9' height='1.6' fill='%23e4c052'/%3E%3Crect x='14' y='17' width='6' height='1.6' fill='%23e4c052' opacity='0.8'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --bg-void: #061215;
+        --bg-panel: #08161b;
+        --ink-cream: #eadbbd;
+        --ink-muted: rgba(234, 219, 189, 0.65);
+        --accent-gold: #e4c052;
+        --accent-teal: #278896;
+        --border-hairline: rgba(218, 190, 134, 0.18);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg-void);
+        color: var(--ink-cream);
+        font-family: Georgia, 'Times New Roman', serif;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        padding:
+          max(28px, env(safe-area-inset-top, 0px))
+          max(20px, env(safe-area-inset-right, 0px))
+          max(64px, env(safe-area-inset-bottom, 0px))
+          max(20px, env(safe-area-inset-left, 0px));
+      }
+
+      .page {
+        max-width: 720px;
+        margin: 0 auto;
+      }
+
+      .cover {
+        text-align: center;
+        margin-bottom: 40px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--border-hairline);
+      }
+
+      .cover img {
+        display: block;
+        max-width: 100%;
+        width: 560px;
+        height: auto;
+        margin: 0 auto 20px;
+        object-fit: contain;
+        border-radius: 2px;
+        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.56);
+      }
+
+      h1 {
+        font-weight: 400;
+        font-size: 2rem;
+        letter-spacing: 0.04em;
+        margin: 0 0 8px;
+      }
+
+      .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px 22px;
+        margin-top: 14px;
+        font-size: 0.96rem;
+      }
+
+      .nav-links a {
+        color: var(--ink-muted);
+        text-decoration: none;
+        padding: 6px 2px;
+        border-bottom: 1px solid transparent;
+      }
+
+      .nav-links a:hover,
+      .nav-links a:focus-visible {
+        color: var(--accent-gold);
+        border-bottom-color: rgba(228, 192, 82, 0.55);
+      }
+
+      .track {
+        margin-top: 44px;
+        padding-top: 8px;
+      }
+
+      .track + .track {
+        margin-top: 64px;
+        padding-top: 44px;
+        border-top: 1px solid var(--border-hairline);
+      }
+
+      .track-header {
+        margin-bottom: 24px;
+      }
+
+      .track-num {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.78rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--accent-gold);
+        display: block;
+        margin-bottom: 4px;
+      }
+
+      h2 {
+        margin: 0 0 16px;
+        font-weight: 400;
+        font-size: 1.65rem;
+        letter-spacing: 0.015em;
+      }
+
+      .track-art {
+        display: block;
+        max-width: 100%;
+        width: 420px;
+        height: auto;
+        margin: 0 0 18px;
+        border-radius: 2px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      }
+
+      audio {
+        width: 100%;
+        max-width: 520px;
+        margin-bottom: 10px;
+      }
+
+      .lyrics {
+        margin-top: 24px;
+        font-size: 1.08rem;
+        line-height: 1.72;
+      }
+
+      .stanza {
+        margin: 0 0 1.65em;
+        white-space: pre-line;
+      }
+
+      .whisper {
+        text-align: center;
+        font-style: italic;
+        color: var(--ink-muted);
+        margin: 2.2em 0;
+      }
+
+      .reply {
+        padding-left: 18px;
+        border-left: 1px solid rgba(39, 136, 150, 0.5);
+        font-style: italic;
+      }
+
+      footer {
+        margin-top: 64px;
+        padding-top: 20px;
+        border-top: 1px solid var(--border-hairline);
+        font-size: 0.88rem;
+        color: var(--ink-muted);
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
+      footer a {
+        color: var(--ink-cream);
+        text-underline-offset: 3px;
+      }
+
+      @media (max-width: 520px) {
+        body {
+          padding-left: max(16px, env(safe-area-inset-left, 0px));
+          padding-right: max(16px, env(safe-area-inset-right, 0px));
+        }
+
+        h1 {
+          font-size: 1.65rem;
+        }
+
+        h2 {
+          font-size: 1.4rem;
+        }
+
+        .lyrics {
+          font-size: 1.02rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="cover">
+        <img src="/media/Dear-Anyone.jpg" alt="Dear Anyone — handwritten journal cover" />
+        <h1>Dear Anyone</h1>
+        <nav class="nav-links" aria-label="Songs">
+          <a href="#track-1">I. I Wrote You Here Instead</a>
+          <a href="#track-2">II. Tell Me Something Specific</a>
+          <a href="/">Interactive journal</a>
+        </nav>
+      </header>
+
+      <article class="track" id="track-1">
+        <header class="track-header">
+          <span class="track-num">Track I</span>
+          <h2>I Wrote You Here Instead</h2>
+          <img
+            class="track-art"
+            src="/media/I-Wrote-You-Here-Instead.jpg"
+            alt="I Wrote You Here Instead artwork"
+            loading="lazy"
+          />
+          <audio controls preload="metadata" src="/media/I-Wrote-You-Here-Instead.mp3">
+            Your browser does not support embedded audio. Download
+            <a href="/media/I-Wrote-You-Here-Instead.mp3">I Wrote You Here Instead (MP3)</a>.
+          </audio>
+        </header>
+
+        <section class="lyrics" aria-label="Lyrics for I Wrote You Here Instead">
+          <p class="stanza">Oh my God, you'd have died
+If you'd seen what happened at work tonight
+I had the whole thing down by the second light
+Even where I'd pause to let you laugh</p>
+
+          <p class="stanza">There's a bag by the door with the last of your things
+Who'd have thought a couple of wooden spoons
+Would be all there was left between
+Me and never having to talk to you?</p>
+
+          <p class="stanza">I told my mother I wouldn't call
+I didn't say I wouldn't talk</p>
+
+          <p class="stanza">I wrote you here instead
+Told you all about my day
+Let you get a word in
+Where I knew just what you'd say
+For a minute on that couch
+I had my feet across your legs
+I put the phone down like I promised
+I wrote you here instead</p>
+
+          <p class="stanza">You asked my mother how I was
+Well, I was right there on your screen
+Three little paragraphs
+You could've heard it straight from me</p>
+
+          <p class="stanza">You said you'd go and talk to someone
+Find out why you yell like that
+I went away to save my life
+I thought we'd both be getting better
+By the time that I got back</p>
+
+          <p class="stanza">I wrote you here instead
+Told you all about my day
+Let you get a word in
+Where I knew just what you'd say
+And you took the blame for once
+God, how easy was that?
+You never said you're sorry
+I wrote you here instead</p>
+
+          <p class="stanza">I've been waiting to get angry
+I've been angry all along
+It just took me fucking years
+To quit taking it out on the girl who held on
+I kept my word enough for two
+And here's the hell you put me through
+Someday someone's gonna mean it
+And I'll think of you
+When I don't believe him
+God, I want to believe him</p>
+
+          <p class="stanza">Three times on a Tuesday
+Then once the following week
+November fits on half a page
+And there's a whole month in between</p>
+
+          <p class="stanza">I came to write you here again
+Something happened at work today
+And I laughed until I cried
+And I told it three different ways
+I was halfway home before it hit me
+I hadn't thought to tell you yet</p>
+
+          <p class="stanza">I opened up to where I left off
+Read the last thing that I said
+“When do I get a day without you?”</p>
+
+          <p class="stanza">I got one today
+Why am I crying?</p>
+        </section>
+      </article>
+
+      <article class="track" id="track-2">
+        <header class="track-header">
+          <span class="track-num">Track II</span>
+          <h2>Tell Me Something Specific</h2>
+          <img
+            class="track-art"
+            src="/media/Tell-Me-Something-Specific.jpg"
+            alt="Tell Me Something Specific artwork"
+            loading="lazy"
+          />
+          <audio controls preload="metadata" src="/media/Tell-Me-Something-Specific.mp3">
+            Your browser does not support embedded audio. Download
+            <a href="/media/Tell-Me-Something-Specific.mp3">Tell Me Something Specific (MP3)</a>.
+          </audio>
+        </header>
+
+        <section class="lyrics" aria-label="Lyrics for Tell Me Something Specific">
+          <p class="stanza">You forget how low low feels
+Till you're in it
+I've been staring at my therapist's name
+For twenty minutes
+I could tell you what to say to me
+I could probably say it better
+And this goddamn space bar sticks
+So half the words run together</p>
+
+          <p class="stanza">I know you mean it when you say
+The world’s a better place
+I just can't picture where</p>
+
+          <p class="stanza">Tell me something specific
+Something with my name on it
+Tell me something you couldn't say
+To anybody else on any other day
+Something little, I'll listen
+Where do I fit in?
+If I make a difference
+Tell me something specific</p>
+
+          <p class="stanza">I know how to sit with someone
+When they say they wanna die
+I know how long a minute is
+When you let somebody cry
+And I wish I'd never been here
+So nobody'd have to grieve
+And I'm halfway through a message
+Asking you to please
+Please don't leave</p>
+
+          <p class="stanza">I'm so tired of explaining
+Why I'm crying when I know
+All the reasons I should be okay
+I know, I know, I know</p>
+
+          <p class="stanza">Tell me something specific
+Something with my name on it
+Tell me something you couldn't say
+To anybody else on any other day
+Something little, I'll listen
+Where do I fit in?
+If I make a difference
+Tell me something specific</p>
+
+          <p class="stanza whisper">Dear anyone</p>
+
+          <p class="stanza reply">You said I love you first
+Minutes before I left
+You were going away for a month
+And I let you go without saying it back</p>
+
+          <p class="stanza reply">I knew which plants to water
+I knew when you'd be home
+How'd that little glass turtle
+Get all the way there without me knowing?</p>
+
+          <p class="stanza reply">I only found out yesterday
+You took it with you, now it's out on display
+You were so excited showing me around
+And I'm still standing there trying to figure out
+How a little bit of glass can hold that much
+Through the stretch of time we didn't talk
+You had a place for it before I came back
+Baby, you can't fake a love like that</p>
+
+          <p class="stanza reply">You want something specific
+I'm scared I'll get it wrong
+How do I fit what I feel for you
+In the length of a song?
+My best friend, my lover
+My Isis, my other flame
+Every time I think I know how bright
+It burns brighter again</p>
+
+          <p class="stanza reply">We spent all night catching up
+Now we lose whole days on a split screen
+Used to play until we fell asleep
+Now we build the worlds we used to dream
+I used to wonder how much of me to give
+Now I get a little closer and you get closer still</p>
+
+          <p class="stanza reply">Nicole.
+You asked why anybody would choose to be around you.
+You know when we're playing
+and you catch me looking at your half of the screen?
+Sometimes I'm just watching you.
+And I think, I could do this for the rest of my life.
+I mean this exact night.</p>
+
+          <p class="stanza reply">And if I could have those few minutes back...
+I love you, too.</p>
+        </section>
+      </article>
+
+      <footer>
+        <span>Dear Anyone</span>
+        <a href="/">Return to interactive journal</a>
+      </footer>
+    </main>
+  </body>
+</html>

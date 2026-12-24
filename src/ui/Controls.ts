@@ -1,0 +1,1016 @@
+import type { AppMode, TrackId, TrackMeta } from '../types.ts';
+
+export interface ControlsCallbacks {
+  onOpenJournal: () => void;
+  onSelectTrack: (trackId: TrackId, options?: { autoPlay?: boolean; openJournal?: boolean }) => void;
+  onTogglePlay: () => void;
+  onPrevTrack: () => void;
+  onNextTrack: () => void;
+  onSeek: (timeSec: number) => void;
+  onSeekRelative: (deltaSec: number) => void;
+  onVolumeChange: (volume: number) => void;
+  onToggleMute: () => void;
+  onTogglePlayBoth: () => void;
+  onToggleTranscript: () => void;
+  onToggleReducedMotion: () => void;
+  onReturnToCover: () => void;
+  onReplay: () => void;
+  onContinueToNext: () => void;
+  onTrackOffsetChange: (trackId: TrackId, offsetMs: number) => void;
+  onPhraseOffsetChange: (trackId: TrackId, lineIndex: number, offsetMs: number) => void;
+  onResetCalibration: (trackId: TrackId) => void;
+}
+
+export interface ControlsOptions {
+  tracks: TrackMeta[];
+  volumeControlSupported: boolean;
+  callbacks: ControlsCallbacks;
+}
+
+const IDLE_DIM_DELAY_MS = 3500;
+
+const ICONS = {
+  play: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l10.5-6.5L8 5.5Z" fill="currentColor"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="5.5" width="3" height="13" fill="currentColor"/><rect x="14" y="5.5" width="3" height="13" fill="currentColor"/></svg>`,
+  prev: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 6v12" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/><path d="M17.5 6.5L9.5 12l8 5.5V6.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  next: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.5 6v12" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/><path d="M6.5 6.5L14.5 12l-8 5.5V6.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  volumeHigh: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 9.5H8l4.5-4v13L8 14.5H4.5v-5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M16 9a4.2 4.2 0 0 1 0 6M18.6 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  volumeMuted: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 9.5H8l4.5-4v13L8 14.5H4.5v-5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  transcript: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 7h14M5 12h11M5 17h8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  calibrate: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 8h10M18 8h2M4 16h4M12 16h8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="16" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="16" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
+  fullscreenEnter: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>`,
+  fullscreenExit: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4.5V9H4.5M19.5 9H15V4.5M15 19.5V15h4.5M4.5 15H9v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>`,
+  motion: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12 5.5v13" stroke="currentColor" stroke-width="1.2" opacity="0.6"/></svg>`,
+  cover: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="4.5" width="12" height="15" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.2" opacity="0.65"/></svg>`,
+};
+
+export function formatTime(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export class Controls {
+  private readonly container: HTMLElement;
+  private readonly tracks: TrackMeta[];
+  private readonly callbacks: ControlsCallbacks;
+  private readonly volumeControlSupported: boolean;
+  private readonly fullscreenSupported: boolean;
+
+  private mode: AppMode = 'cover';
+  private trackId: TrackId = 'track1';
+  private playing = false;
+  private currentTime = 0;
+  private duration = 0;
+  private volume = 1;
+  private muted = false;
+  private playBoth = false;
+  private transcriptOpen = false;
+  private reducedMotion = false;
+  private isSeeking = false;
+  private endedVisible = false;
+  private openPopover: 'track' | 'calibration' | 'volume' | null = null;
+  private idleTimer: number | null = null;
+  private noticeTimer: number | null = null;
+  private currentLineIndex: number | null = null;
+  private currentTrackOffsetMs = 0;
+  private currentLineOffsetMs = 0;
+  private disposed = false;
+
+  // DOM references
+  private readonly rootEl: HTMLElement;
+  private readonly coverEl: HTMLElement;
+  private readonly openJournalBtn: HTMLButtonElement;
+  private readonly barEl: HTMLElement;
+  private readonly playPauseBtn: HTMLButtonElement;
+  private readonly seekInput: HTMLInputElement;
+  private readonly timeReadout: HTMLElement;
+  private readonly trackPickerBtn: HTMLButtonElement;
+  private readonly trackPopover: HTMLElement;
+  private readonly trackOptionButtons: Map<TrackId, HTMLButtonElement> = new Map();
+  private readonly playBothBtn: HTMLButtonElement;
+  private readonly volumeGroup: HTMLElement;
+  private readonly muteBtn: HTMLButtonElement;
+  private readonly volumePopover: HTMLElement;
+  private readonly volumeSlider: HTMLInputElement;
+  private readonly transcriptBtn: HTMLButtonElement;
+  private readonly calibrateBtn: HTMLButtonElement;
+  private readonly calibrationPopover: HTMLElement;
+  private readonly trackOffsetReadout: HTMLElement;
+  private readonly trackOffsetSlider: HTMLInputElement;
+  private readonly phraseSection: HTMLElement;
+  private readonly phraseLabel: HTMLElement;
+  private readonly phraseOffsetReadout: HTMLElement;
+  private readonly phraseOffsetSlider: HTMLInputElement;
+  private readonly motionBtn: HTMLButtonElement;
+  private readonly fullscreenBtn: HTMLButtonElement;
+  private readonly endedPromptEl: HTMLElement;
+  private readonly endedContinueBtn: HTMLButtonElement;
+  private readonly noticeEl: HTMLElement;
+  private readonly noticeTextEl: HTMLElement;
+  private readonly loadingEl: HTMLElement;
+
+  constructor(container: HTMLElement, options: ControlsOptions) {
+    this.container = container;
+    this.tracks = options.tracks;
+    this.callbacks = options.callbacks;
+    this.volumeControlSupported = options.volumeControlSupported;
+    this.fullscreenSupported = Boolean(document.fullscreenEnabled);
+
+    this.rootEl = document.createElement('div');
+    this.rootEl.className = 'ui-layer';
+
+    // Cover overlay
+    this.coverEl = document.createElement('section');
+    this.coverEl.className = 'cover-overlay';
+    this.coverEl.setAttribute('aria-label', 'Dear Anyone');
+
+    const track1 = this.tracks[0];
+    const track2 = this.tracks[1];
+
+    this.coverEl.innerHTML = `
+      <div class="cover-stage">
+        <h1 class="sr-only">Dear Anyone</h1>
+        <figure class="cover-art-frame">
+          <img
+            src="/media/Dear-Anyone.jpg"
+            alt="Dear Anyone — handwritten journal cover"
+            class="cover-artwork"
+            decoding="async"
+            fetchpriority="high"
+          />
+        </figure>
+      </div>
+      <div class="cover-margin">
+        <div class="cover-actions">
+          <button type="button" class="cover-link cover-link--left" data-cover-track="track1">
+            <span class="cover-link-num">${track1?.romanNumeral ?? 'I'}.</span>
+            <span>${track1?.title ?? 'I Wrote You Here Instead'}</span>
+          </button>
+          <button type="button" class="cover-open-btn" data-action="open-journal">
+            Open journal
+          </button>
+          <button type="button" class="cover-link cover-link--right" data-cover-track="track2">
+            <span class="cover-link-num">${track2?.romanNumeral ?? 'II'}.</span>
+            <span>${track2?.title ?? 'Tell Me Something Specific'}</span>
+          </button>
+        </div>
+        <div class="cover-sublinks">
+          <button type="button" class="cover-subtle-link" data-action="open-transcript">Transcript</button>
+        </div>
+      </div>
+    `;
+    this.openJournalBtn = this.coverEl.querySelector('[data-action="open-journal"]') as HTMLButtonElement;
+
+    // Quiet loading indicator
+    this.loadingEl = document.createElement('div');
+    this.loadingEl.className = 'ui-loading';
+    this.loadingEl.setAttribute('aria-hidden', 'true');
+    this.loadingEl.hidden = true;
+    this.loadingEl.textContent = 'Opening…';
+
+    // Notice / toast (only for errors / blocked playback / context restore — never lyrics)
+    this.noticeEl = document.createElement('div');
+    this.noticeEl.className = 'ui-notice';
+    this.noticeEl.setAttribute('role', 'status');
+    this.noticeEl.setAttribute('aria-live', 'polite');
+    this.noticeEl.hidden = true;
+    this.noticeTextEl = document.createElement('span');
+    this.noticeEl.appendChild(this.noticeTextEl);
+
+    // End-of-track quiet prompt
+    this.endedPromptEl = document.createElement('div');
+    this.endedPromptEl.className = 'ended-prompt';
+    this.endedPromptEl.setAttribute('role', 'region');
+    this.endedPromptEl.setAttribute('aria-label', 'Recording ended');
+    this.endedPromptEl.hidden = true;
+    this.endedPromptEl.innerHTML = `
+      <div class="ended-prompt-inner">
+        <button type="button" class="ended-btn ended-btn--primary" data-action="ended-replay">Replay</button>
+        <button type="button" class="ended-btn ended-btn--continue" data-action="ended-continue" hidden>Continue to II</button>
+        <button type="button" class="ended-btn" data-action="ended-cover">Return to cover</button>
+      </div>
+    `;
+    this.endedContinueBtn = this.endedPromptEl.querySelector('[data-action="ended-continue"]') as HTMLButtonElement;
+
+    // Margin controls bar
+    this.barEl = document.createElement('nav');
+    this.barEl.className = 'controls-bar';
+    this.barEl.setAttribute('aria-label', 'Playback controls');
+    this.barEl.setAttribute('aria-hidden', 'true');
+    this.barEl.innerHTML = `
+      <div class="controls-left">
+        <button type="button" class="ctrl-btn ctrl-btn--cover" data-action="return-cover" aria-label="Return to cover" title="Return to cover">
+          ${ICONS.cover}
+        </button>
+        <button type="button" class="ctrl-btn" data-action="prev-track" aria-label="Previous track" title="Previous track">
+          ${ICONS.prev}
+        </button>
+        <button type="button" class="ctrl-btn ctrl-btn--play" data-action="toggle-play" aria-label="Play" title="Play / Pause (Space)">
+          ${ICONS.play}
+        </button>
+        <button type="button" class="ctrl-btn" data-action="next-track" aria-label="Next track" title="Next track">
+          ${ICONS.next}
+        </button>
+      </div>
+
+      <div class="controls-timeline">
+        <label class="sr-only" for="journal-seek-slider">Seek playback position</label>
+        <input
+          id="journal-seek-slider"
+          type="range"
+          class="seek-slider"
+          min="0"
+          max="1"
+          step="0.01"
+          value="0"
+          aria-label="Seek"
+        />
+        <span class="time-readout" aria-label="Elapsed and total time">00:00 / 00:00</span>
+      </div>
+
+      <div class="controls-right">
+        <div class="ctrl-anchor">
+          <button
+            type="button"
+            class="ctrl-btn ctrl-btn--text"
+            data-action="toggle-track-popover"
+            aria-label="Select song"
+            aria-expanded="false"
+            aria-haspopup="true"
+            title="Select song"
+          >
+            <span class="ctrl-roman">I</span>
+          </button>
+          <div class="ctrl-popover ctrl-popover--tracks" role="menu" aria-label="Songs" hidden>
+            ${this.tracks
+              .map(
+                (t) => `
+              <button type="button" class="popover-track-item" role="menuitemradio" aria-checked="false" data-track-select="${t.id}">
+                <span class="popover-track-num">${t.romanNumeral}.</span>
+                <span class="popover-track-title">${t.title}</span>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="ctrl-btn ctrl-btn--play-both"
+          data-action="toggle-play-both"
+          aria-pressed="false"
+          aria-label="Play both songs continuously"
+          title="Play both"
+        >
+          <span>Play both</span>
+        </button>
+
+        <div class="ctrl-anchor ctrl-volume-group${this.volumeControlSupported ? '' : ' is-unsupported'}">
+          <button
+            type="button"
+            class="ctrl-btn"
+            data-action="toggle-volume"
+            aria-label="Volume"
+            aria-expanded="false"
+            title="Mute / Volume (M)"
+          >
+            ${ICONS.volumeHigh}
+          </button>
+          <div class="ctrl-popover ctrl-popover--volume" hidden>
+            <label class="sr-only" for="journal-volume-slider">Volume</label>
+            <input
+              id="journal-volume-slider"
+              type="range"
+              class="volume-slider"
+              min="0"
+              max="1"
+              step="0.02"
+              value="1"
+              aria-label="Volume level"
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="ctrl-btn"
+          data-action="toggle-transcript"
+          aria-expanded="false"
+          aria-label="Toggle transcript"
+          title="Transcript (T)"
+        >
+          ${ICONS.transcript}
+        </button>
+
+        <div class="ctrl-anchor">
+          <button
+            type="button"
+            class="ctrl-btn"
+            data-action="toggle-calibration"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Timing calibration"
+            title="Timing calibration"
+          >
+            ${ICONS.calibrate}
+          </button>
+          <div class="ctrl-popover ctrl-popover--calibration" role="dialog" aria-label="Timing calibration" hidden>
+            <div class="calib-header">
+              <span class="calib-title">Timing offset</span>
+              <button type="button" class="calib-reset" data-action="calib-reset">Reset</button>
+            </div>
+            <div class="calib-row">
+              <div class="calib-label-row">
+                <span>Track shift</span>
+                <span class="calib-value" data-calib="track-val">0 ms</span>
+              </div>
+              <div class="calib-controls">
+                <button type="button" class="calib-step" data-action="track-offset-minus" aria-label="Shift track timing earlier by 50 milliseconds">−50</button>
+                <input type="range" class="calib-slider" data-calib="track-slider" min="-2000" max="2000" step="25" value="0" aria-label="Track timing offset in milliseconds" />
+                <button type="button" class="calib-step" data-action="track-offset-plus" aria-label="Shift track timing later by 50 milliseconds">+50</button>
+              </div>
+            </div>
+            <div class="calib-row" data-calib="phrase-section">
+              <div class="calib-label-row">
+                <span data-calib="phrase-label">Current line</span>
+                <span class="calib-value" data-calib="phrase-val">0 ms</span>
+              </div>
+              <div class="calib-controls">
+                <button type="button" class="calib-step" data-action="phrase-offset-minus" aria-label="Shift current line earlier by 50 milliseconds">−50</button>
+                <input type="range" class="calib-slider" data-calib="phrase-slider" min="-1500" max="1500" step="25" value="0" aria-label="Current line timing offset in milliseconds" />
+                <button type="button" class="calib-step" data-action="phrase-offset-plus" aria-label="Shift current line later by 50 milliseconds">+50</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="ctrl-btn"
+          data-action="toggle-motion"
+          aria-pressed="false"
+          aria-label="Reduced motion"
+          title="Reduced motion"
+        >
+          ${ICONS.motion}
+        </button>
+
+        <button
+          type="button"
+          class="ctrl-btn${this.fullscreenSupported ? '' : ' is-unsupported'}"
+          data-action="toggle-fullscreen"
+          aria-label="Fullscreen"
+          title="Fullscreen (F)"
+        >
+          ${ICONS.fullscreenEnter}
+        </button>
+      </div>
+    `;
+
+    this.playPauseBtn = this.barEl.querySelector('[data-action="toggle-play"]') as HTMLButtonElement;
+    this.seekInput = this.barEl.querySelector('#journal-seek-slider') as HTMLInputElement;
+    this.timeReadout = this.barEl.querySelector('.time-readout') as HTMLElement;
+    this.trackPickerBtn = this.barEl.querySelector('[data-action="toggle-track-popover"]') as HTMLButtonElement;
+    this.trackPopover = this.barEl.querySelector('.ctrl-popover--tracks') as HTMLElement;
+    this.playBothBtn = this.barEl.querySelector('[data-action="toggle-play-both"]') as HTMLButtonElement;
+    this.volumeGroup = this.barEl.querySelector('.ctrl-volume-group') as HTMLElement;
+    this.muteBtn = this.barEl.querySelector('[data-action="toggle-volume"]') as HTMLButtonElement;
+    this.volumePopover = this.barEl.querySelector('.ctrl-popover--volume') as HTMLElement;
+    this.volumeSlider = this.barEl.querySelector('#journal-volume-slider') as HTMLInputElement;
+    this.transcriptBtn = this.barEl.querySelector('[data-action="toggle-transcript"]') as HTMLButtonElement;
+    this.calibrateBtn = this.barEl.querySelector('[data-action="toggle-calibration"]') as HTMLButtonElement;
+    this.calibrationPopover = this.barEl.querySelector('.ctrl-popover--calibration') as HTMLElement;
+    this.trackOffsetReadout = this.barEl.querySelector('[data-calib="track-val"]') as HTMLElement;
+    this.trackOffsetSlider = this.barEl.querySelector('[data-calib="track-slider"]') as HTMLInputElement;
+    this.phraseSection = this.barEl.querySelector('[data-calib="phrase-section"]') as HTMLElement;
+    this.phraseLabel = this.barEl.querySelector('[data-calib="phrase-label"]') as HTMLElement;
+    this.phraseOffsetReadout = this.barEl.querySelector('[data-calib="phrase-val"]') as HTMLElement;
+    this.phraseOffsetSlider = this.barEl.querySelector('[data-calib="phrase-slider"]') as HTMLInputElement;
+    this.motionBtn = this.barEl.querySelector('[data-action="toggle-motion"]') as HTMLButtonElement;
+    this.fullscreenBtn = this.barEl.querySelector('[data-action="toggle-fullscreen"]') as HTMLButtonElement;
+
+    this.barEl.querySelectorAll<HTMLButtonElement>('[data-track-select]').forEach((btn) => {
+      const id = btn.dataset.trackSelect as TrackId;
+      this.trackOptionButtons.set(id, btn);
+    });
+
+    this.rootEl.append(this.coverEl, this.loadingEl, this.noticeEl, this.endedPromptEl, this.barEl);
+    this.container.appendChild(this.rootEl);
+
+    this.syncTrackUI();
+    this.syncModeUI();
+    this.bindEvents();
+  }
+
+  private bindEvents(): void {
+    this.coverEl.addEventListener('click', this.handleCoverClick);
+    this.barEl.addEventListener('click', this.handleBarClick);
+    this.endedPromptEl.addEventListener('click', this.handleEndedClick);
+
+    this.seekInput.addEventListener('pointerdown', this.handleSeekStart);
+    this.seekInput.addEventListener('input', this.handleSeekInput);
+    this.seekInput.addEventListener('change', this.handleSeekCommit);
+
+    this.volumeSlider.addEventListener('input', this.handleVolumeInput);
+    this.trackOffsetSlider.addEventListener('input', this.handleTrackOffsetSlider);
+    this.phraseOffsetSlider.addEventListener('input', this.handlePhraseOffsetSlider);
+
+    this.volumeGroup.addEventListener('pointerenter', this.handleVolumeHoverEnter);
+    this.volumeGroup.addEventListener('pointerleave', this.handleVolumeHoverLeave);
+
+    document.addEventListener('keydown', this.handleKeyDown);
+    document.addEventListener('pointerdown', this.handleDocumentPointerDown);
+    document.addEventListener('pointermove', this.handleUserActivity, { passive: true });
+    document.addEventListener('touchstart', this.handleUserActivity, { passive: true });
+    document.addEventListener('focusin', this.handleUserActivity);
+    document.addEventListener('fullscreenchange', this.handleFullscreenChange);
+  }
+
+  private readonly handleCoverClick = (event: MouseEvent): void => {
+    const target = (event.target as HTMLElement | null)?.closest('button');
+    if (!target) return;
+
+    if (target.dataset.action === 'open-journal') {
+      this.callbacks.onOpenJournal();
+    } else if (target.dataset.action === 'open-transcript') {
+      this.callbacks.onToggleTranscript();
+    } else if (target.dataset.coverTrack) {
+      const id = target.dataset.coverTrack as TrackId;
+      this.callbacks.onSelectTrack(id, { autoPlay: true, openJournal: true });
+    }
+  };
+
+  private readonly handleBarClick = (event: MouseEvent): void => {
+    const target = (event.target as HTMLElement | null)?.closest('button');
+    if (!target) return;
+    this.wakeControls();
+
+    const trackSelect = target.dataset.trackSelect as TrackId | undefined;
+    if (trackSelect) {
+      this.closePopovers();
+      this.callbacks.onSelectTrack(trackSelect, { autoPlay: true, openJournal: true });
+      return;
+    }
+
+    switch (target.dataset.action) {
+      case 'return-cover':
+        this.closePopovers();
+        this.callbacks.onReturnToCover();
+        break;
+      case 'prev-track':
+        this.callbacks.onPrevTrack();
+        break;
+      case 'toggle-play':
+        this.callbacks.onTogglePlay();
+        break;
+      case 'next-track':
+        this.callbacks.onNextTrack();
+        break;
+      case 'toggle-track-popover':
+        this.togglePopover('track');
+        break;
+      case 'toggle-play-both':
+        this.callbacks.onTogglePlayBoth();
+        break;
+      case 'toggle-volume':
+        if (window.matchMedia('(hover: none)').matches) {
+          this.togglePopover('volume');
+        } else {
+          this.callbacks.onToggleMute();
+        }
+        break;
+      case 'toggle-transcript':
+        this.closePopovers();
+        this.callbacks.onToggleTranscript();
+        break;
+      case 'toggle-calibration':
+        this.togglePopover('calibration');
+        break;
+      case 'track-offset-minus':
+        this.emitTrackOffset(this.currentTrackOffsetMs - 50);
+        break;
+      case 'track-offset-plus':
+        this.emitTrackOffset(this.currentTrackOffsetMs + 50);
+        break;
+      case 'phrase-offset-minus':
+        this.emitPhraseOffset(this.currentLineOffsetMs - 50);
+        break;
+      case 'phrase-offset-plus':
+        this.emitPhraseOffset(this.currentLineOffsetMs + 50);
+        break;
+      case 'calib-reset':
+        this.callbacks.onResetCalibration(this.trackId);
+        break;
+      case 'toggle-motion':
+        this.callbacks.onToggleReducedMotion();
+        break;
+      case 'toggle-fullscreen':
+        this.toggleFullscreen();
+        break;
+    }
+  };
+
+  private readonly handleEndedClick = (event: MouseEvent): void => {
+    const target = (event.target as HTMLElement | null)?.closest('button');
+    if (!target) return;
+    switch (target.dataset.action) {
+      case 'ended-replay':
+        this.callbacks.onReplay();
+        break;
+      case 'ended-continue':
+        this.callbacks.onContinueToNext();
+        break;
+      case 'ended-cover':
+        this.callbacks.onReturnToCover();
+        break;
+    }
+  };
+
+  private readonly handleSeekStart = (): void => {
+    this.isSeeking = true;
+    this.wakeControls();
+  };
+
+  private readonly handleSeekInput = (): void => {
+    this.isSeeking = true;
+    const val = Number(this.seekInput.value);
+    this.updateSeekVisuals(val, this.duration);
+    this.callbacks.onSeek(val);
+  };
+
+  private readonly handleSeekCommit = (): void => {
+    const val = Number(this.seekInput.value);
+    this.isSeeking = false;
+    this.updateSeekVisuals(val, this.duration);
+    this.callbacks.onSeek(val);
+    this.wakeControls();
+  };
+
+  private readonly handleVolumeInput = (): void => {
+    const val = Number(this.volumeSlider.value);
+    this.callbacks.onVolumeChange(val);
+  };
+
+  private readonly handleTrackOffsetSlider = (): void => {
+    this.emitTrackOffset(Number(this.trackOffsetSlider.value));
+  };
+
+  private readonly handlePhraseOffsetSlider = (): void => {
+    this.emitPhraseOffset(Number(this.phraseOffsetSlider.value));
+  };
+
+  private readonly handleVolumeHoverEnter = (): void => {
+    if (!this.volumeControlSupported || window.matchMedia('(hover: none)').matches) return;
+    this.volumePopover.hidden = false;
+  };
+
+  private readonly handleVolumeHoverLeave = (): void => {
+    if (this.openPopover === 'volume') return;
+    this.volumePopover.hidden = true;
+  };
+
+  private readonly handleDocumentPointerDown = (event: PointerEvent): void => {
+    if (!this.openPopover) return;
+    const target = event.target as Node | null;
+    if (target && this.barEl.contains(target)) {
+      const anchor = (target as HTMLElement).closest('.ctrl-anchor');
+      if (anchor) return;
+    }
+    this.closePopovers();
+  };
+
+  private readonly handleUserActivity = (): void => {
+    this.wakeControls();
+  };
+
+  private readonly handleFullscreenChange = (): void => {
+    const isFs = Boolean(document.fullscreenElement);
+    this.fullscreenBtn.innerHTML = isFs ? ICONS.fullscreenExit : ICONS.fullscreenEnter;
+    this.fullscreenBtn.setAttribute('aria-label', isFs ? 'Exit fullscreen' : 'Fullscreen');
+  };
+
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target) {
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+        if (event.key === 'Escape' && this.openPopover) {
+          this.closePopovers();
+        }
+        return;
+      }
+    }
+
+    const key = event.key;
+    const lower = key.toLowerCase();
+
+    if (key === 'Escape') {
+      if (this.openPopover) {
+        event.preventDefault();
+        this.closePopovers();
+        return;
+      }
+      if (this.transcriptOpen) {
+        event.preventDefault();
+        this.callbacks.onToggleTranscript();
+      }
+      return;
+    }
+
+    if (key === ' ' || lower === 'k') {
+      // Allow Enter/Space to activate focused buttons natively
+      if (key === ' ' && target?.tagName === 'BUTTON') return;
+      event.preventDefault();
+      this.wakeControls();
+      if (this.mode === 'cover') {
+        this.callbacks.onOpenJournal();
+      } else {
+        this.callbacks.onTogglePlay();
+      }
+      return;
+    }
+
+    if (lower === 't') {
+      event.preventDefault();
+      this.closePopovers();
+      this.callbacks.onToggleTranscript();
+      return;
+    }
+
+    if (lower === 'm') {
+      event.preventDefault();
+      this.wakeControls();
+      this.callbacks.onToggleMute();
+      return;
+    }
+
+    if (lower === 'f' && this.fullscreenSupported) {
+      event.preventDefault();
+      this.toggleFullscreen();
+      return;
+    }
+
+    if (this.mode !== 'playing') return;
+
+    if (key === 'ArrowLeft') {
+      event.preventDefault();
+      this.wakeControls();
+      this.callbacks.onSeekRelative(-5);
+    } else if (key === 'ArrowRight') {
+      event.preventDefault();
+      this.wakeControls();
+      this.callbacks.onSeekRelative(5);
+    } else if (lower === 'j') {
+      event.preventDefault();
+      this.wakeControls();
+      this.callbacks.onSeekRelative(-10);
+    } else if (lower === 'l') {
+      event.preventDefault();
+      this.wakeControls();
+      this.callbacks.onSeekRelative(10);
+    } else if (lower === 'r') {
+      event.preventDefault();
+      this.wakeControls();
+      this.callbacks.onReplay();
+    }
+  };
+
+  private togglePopover(which: 'track' | 'calibration' | 'volume'): void {
+    const next = this.openPopover === which ? null : which;
+    this.openPopover = next;
+
+    this.trackPopover.hidden = next !== 'track';
+    this.trackPickerBtn.setAttribute('aria-expanded', String(next === 'track'));
+
+    this.calibrationPopover.hidden = next !== 'calibration';
+    this.calibrateBtn.setAttribute('aria-expanded', String(next === 'calibration'));
+
+    this.volumePopover.hidden = next !== 'volume';
+    this.muteBtn.setAttribute('aria-expanded', String(next === 'volume'));
+
+    this.wakeControls();
+  }
+
+  private closePopovers(): void {
+    if (!this.openPopover) return;
+    this.openPopover = null;
+    this.trackPopover.hidden = true;
+    this.trackPickerBtn.setAttribute('aria-expanded', 'false');
+    this.calibrationPopover.hidden = true;
+    this.calibrateBtn.setAttribute('aria-expanded', 'false');
+    this.volumePopover.hidden = true;
+    this.muteBtn.setAttribute('aria-expanded', 'false');
+    this.scheduleIdleDim();
+  }
+
+  private toggleFullscreen(): void {
+    if (!this.fullscreenSupported) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }
+
+  private emitTrackOffset(ms: number): void {
+    const clamped = Math.max(-2000, Math.min(2000, Math.round(ms)));
+    this.currentTrackOffsetMs = clamped;
+    this.trackOffsetSlider.value = String(clamped);
+    this.trackOffsetReadout.textContent = `${clamped > 0 ? '+' : ''}${clamped} ms`;
+    this.callbacks.onTrackOffsetChange(this.trackId, clamped);
+  }
+
+  private emitPhraseOffset(ms: number): void {
+    if (this.currentLineIndex === null) return;
+    const clamped = Math.max(-1500, Math.min(1500, Math.round(ms)));
+    this.currentLineOffsetMs = clamped;
+    this.phraseOffsetSlider.value = String(clamped);
+    this.phraseOffsetReadout.textContent = `${clamped > 0 ? '+' : ''}${clamped} ms`;
+    this.callbacks.onPhraseOffsetChange(this.trackId, this.currentLineIndex, clamped);
+  }
+
+  private wakeControls(): void {
+    this.barEl.classList.remove('is-dimmed');
+    this.scheduleIdleDim();
+  }
+
+  private scheduleIdleDim(): void {
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+
+    if (
+      this.disposed ||
+      this.mode !== 'playing' ||
+      !this.playing ||
+      this.openPopover !== null ||
+      this.transcriptOpen ||
+      this.endedVisible
+    ) {
+      this.barEl.classList.remove('is-dimmed');
+      return;
+    }
+
+    this.idleTimer = window.setTimeout(() => {
+      this.idleTimer = null;
+      if (
+        !this.disposed &&
+        this.mode === 'playing' &&
+        this.playing &&
+        this.openPopover === null &&
+        !this.transcriptOpen &&
+        !this.endedVisible
+      ) {
+        this.barEl.classList.add('is-dimmed');
+      }
+    }, IDLE_DIM_DELAY_MS);
+  }
+
+  private syncModeUI(): void {
+    const isCover = this.mode === 'cover';
+    this.coverEl.classList.toggle('is-hidden', !isCover);
+    this.coverEl.setAttribute('aria-hidden', String(!isCover));
+    if ('inert' in this.coverEl) {
+      (this.coverEl as HTMLElement & { inert: boolean }).inert = !isCover;
+    }
+
+    this.barEl.classList.toggle('is-visible', !isCover);
+    this.barEl.setAttribute('aria-hidden', String(isCover));
+    if ('inert' in this.barEl) {
+      (this.barEl as HTMLElement & { inert: boolean }).inert = isCover;
+    }
+
+    if (isCover) {
+      this.closePopovers();
+      this.hideEndedPrompt();
+      if (this.idleTimer !== null) {
+        window.clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+    } else {
+      this.scheduleIdleDim();
+    }
+  }
+
+  private syncTrackUI(): void {
+    const track = this.tracks.find((t) => t.id === this.trackId);
+    const romanEl = this.trackPickerBtn.querySelector('.ctrl-roman');
+    if (romanEl) {
+      romanEl.textContent = track?.romanNumeral ?? 'I';
+    }
+    this.trackOptionButtons.forEach((btn, id) => {
+      const selected = id === this.trackId;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-checked', String(selected));
+    });
+  }
+
+  private updateSeekVisuals(timeSec: number, durationSec: number): void {
+    const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1;
+    const safeTime = Math.max(0, Math.min(safeDuration, Number.isFinite(timeSec) ? timeSec : 0));
+    const pct = (safeTime / safeDuration) * 100;
+
+    this.seekInput.max = String(safeDuration);
+    if (document.activeElement !== this.seekInput || this.isSeeking) {
+      this.seekInput.value = String(safeTime);
+    }
+    this.seekInput.style.setProperty('--seek-pct', `${pct.toFixed(2)}%`);
+    this.seekInput.setAttribute('aria-valuetext', `${formatTime(safeTime)} of ${formatTime(durationSec)}`);
+    this.timeReadout.textContent = `${formatTime(safeTime)} / ${formatTime(durationSec)}`;
+  }
+
+  // Public API
+  public setMode(mode: AppMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.syncModeUI();
+  }
+
+  public setTrack(trackId: TrackId): void {
+    this.trackId = trackId;
+    this.syncTrackUI();
+  }
+
+  public setPlaying(playing: boolean): void {
+    this.playing = playing;
+    this.playPauseBtn.innerHTML = playing ? ICONS.pause : ICONS.play;
+    this.playPauseBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    if (playing) {
+      this.hideEndedPrompt();
+      this.scheduleIdleDim();
+    } else {
+      this.wakeControls();
+    }
+  }
+
+  public setTime(timeSec: number, durationSec: number): void {
+    this.currentTime = timeSec;
+    this.duration = durationSec;
+    if (!this.isSeeking) {
+      this.updateSeekVisuals(timeSec, durationSec);
+    }
+  }
+
+  public setVolume(volume: number, muted: boolean): void {
+    this.volume = volume;
+    this.muted = muted;
+    this.volumeSlider.value = String(muted ? 0 : volume);
+    this.volumeSlider.style.setProperty('--vol-pct', `${((muted ? 0 : volume) * 100).toFixed(1)}%`);
+    this.muteBtn.innerHTML = muted || volume <= 0.001 ? ICONS.volumeMuted : ICONS.volumeHigh;
+    this.muteBtn.setAttribute('aria-label', muted || volume <= 0.001 ? 'Unmute' : 'Mute');
+  }
+
+  public setPlayBoth(enabled: boolean): void {
+    this.playBoth = enabled;
+    this.playBothBtn.classList.toggle('is-active', enabled);
+    this.playBothBtn.setAttribute('aria-pressed', String(enabled));
+  }
+
+  public setTranscriptOpen(open: boolean): void {
+    this.transcriptOpen = open;
+    this.transcriptBtn.classList.toggle('is-active', open);
+    this.transcriptBtn.setAttribute('aria-expanded', String(open));
+    this.scheduleIdleDim();
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+    document.documentElement.dataset.reducedMotion = enabled ? 'true' : 'false';
+    this.motionBtn.classList.toggle('is-active', enabled);
+    this.motionBtn.setAttribute('aria-pressed', String(enabled));
+    this.motionBtn.setAttribute('aria-label', enabled ? 'Reduced motion on' : 'Reduced motion off');
+  }
+
+  public setCalibration(
+    trackId: TrackId,
+    offsetMs: number,
+    currentLineIndex: number | null,
+    currentLineOffsetMs: number
+  ): void {
+    if (trackId !== this.trackId) return;
+    this.currentTrackOffsetMs = Math.round(offsetMs);
+    this.trackOffsetSlider.value = String(Math.max(-2000, Math.min(2000, this.currentTrackOffsetMs)));
+    this.trackOffsetReadout.textContent = `${this.currentTrackOffsetMs > 0 ? '+' : ''}${this.currentTrackOffsetMs} ms`;
+
+    this.currentLineIndex = currentLineIndex;
+    this.currentLineOffsetMs = Math.round(currentLineOffsetMs);
+    const hasLine = currentLineIndex !== null;
+    this.phraseSection.classList.toggle('is-disabled', !hasLine);
+    this.phraseOffsetSlider.disabled = !hasLine;
+    this.phraseLabel.textContent = hasLine ? `Line ${currentLineIndex + 1}` : 'Current line';
+    this.phraseOffsetSlider.value = String(Math.max(-1500, Math.min(1500, this.currentLineOffsetMs)));
+    this.phraseOffsetReadout.textContent = `${this.currentLineOffsetMs > 0 ? '+' : ''}${this.currentLineOffsetMs} ms`;
+  }
+
+  public showEndedPrompt(options: { showContinueToTrack2: boolean }): void {
+    this.endedVisible = true;
+    this.endedContinueBtn.hidden = !options.showContinueToTrack2;
+    this.endedPromptEl.hidden = false;
+    this.endedPromptEl.classList.add('is-visible');
+    this.wakeControls();
+  }
+
+  public hideEndedPrompt(): void {
+    this.endedVisible = false;
+    this.endedPromptEl.classList.remove('is-visible');
+    this.endedPromptEl.hidden = true;
+    this.scheduleIdleDim();
+  }
+
+  public showNotice(message: string, durationMs = 4500): void {
+    if (this.noticeTimer !== null) {
+      window.clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
+    this.noticeTextEl.textContent = message;
+    this.noticeEl.hidden = false;
+    this.noticeEl.classList.add('is-visible');
+
+    if (durationMs > 0) {
+      this.noticeTimer = window.setTimeout(() => {
+        this.hideNotice();
+      }, durationMs);
+    }
+  }
+
+  public hideNotice(): void {
+    if (this.noticeTimer !== null) {
+      window.clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
+    this.noticeEl.classList.remove('is-visible');
+    this.noticeEl.hidden = true;
+  }
+
+  public setLoading(loading: boolean): void {
+    this.loadingEl.hidden = !loading;
+    this.loadingEl.setAttribute('aria-hidden', String(!loading));
+  }
+
+  public getFocusTargetForCover(): HTMLButtonElement {
+    return this.openJournalBtn;
+  }
+
+  public getState(): {
+    mode: AppMode;
+    trackId: TrackId;
+    playing: boolean;
+    volume: number;
+    muted: boolean;
+    playBoth: boolean;
+    reducedMotion: boolean;
+    endedVisible: boolean;
+    currentTime: number;
+    duration: number;
+  } {
+    return {
+      mode: this.mode,
+      trackId: this.trackId,
+      playing: this.playing,
+      volume: this.volume,
+      muted: this.muted,
+      playBoth: this.playBoth,
+      reducedMotion: this.reducedMotion,
+      endedVisible: this.endedVisible,
+      currentTime: this.currentTime,
+      duration: this.duration,
+    };
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.idleTimer !== null) window.clearTimeout(this.idleTimer);
+    if (this.noticeTimer !== null) window.clearTimeout(this.noticeTimer);
+
+    this.coverEl.removeEventListener('click', this.handleCoverClick);
+    this.barEl.removeEventListener('click', this.handleBarClick);
+    this.endedPromptEl.removeEventListener('click', this.handleEndedClick);
+
+    this.seekInput.removeEventListener('pointerdown', this.handleSeekStart);
+    this.seekInput.removeEventListener('input', this.handleSeekInput);
+    this.seekInput.removeEventListener('change', this.handleSeekCommit);
+
+    this.volumeSlider.removeEventListener('input', this.handleVolumeInput);
+    this.trackOffsetSlider.removeEventListener('input', this.handleTrackOffsetSlider);
+    this.phraseOffsetSlider.removeEventListener('input', this.handlePhraseOffsetSlider);
+
+    this.volumeGroup.removeEventListener('pointerenter', this.handleVolumeHoverEnter);
+    this.volumeGroup.removeEventListener('pointerleave', this.handleVolumeHoverLeave);
+
+    document.removeEventListener('keydown', this.handleKeyDown);
+    document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
+    document.removeEventListener('pointermove', this.handleUserActivity);
+    document.removeEventListener('touchstart', this.handleUserActivity);
+    document.removeEventListener('focusin', this.handleUserActivity);
+    document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
+
+    this.rootEl.remove();
+  }
+}
