@@ -1,89 +1,68 @@
 import * as THREE from 'three';
+import { keepsakeLift } from './keepsakeLift';
 import type { QualityTier } from '../types';
 import { getPageSurfacePointAndNormal } from './JournalGeometry';
 
-const LOW_TIER_BODY_VERT = /* glsl */ `
-varying vec3 vNormal;
-varying vec3 vViewDir;
-
+// Amber window and cool room reflected in a cast-green charm. Analytic
+// refraction approximates the scatter from the paper underneath, avoiding a
+// full scene transmission pass each time the tiny charm is visible.
+const JADE_VERTEX = /* glsl */ `
+varying vec3 vN, vView, vLocal;
 void main() {
-  vec4 worldPos = modelMatrix * vec4(position, 1.0);
-  vNormal = normalize(mat3(modelMatrix) * normal);
-  vViewDir = normalize(cameraPosition - worldPos.xyz);
-  gl_Position = projectionMatrix * viewMatrix * worldPos;
+  vec4 world = modelMatrix * vec4(position, 1.);
+  vN = normalize(mat3(modelMatrix)*normal);
+  vView = cameraPosition - world.xyz;
+  vLocal = position;
+  gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
-const LOW_TIER_BODY_FRAG = /* glsl */ `
-uniform float uGlow;
-uniform float uOpacity;
-varying vec3 vNormal;
-varying vec3 vViewDir;
+const JADE_FRAGMENT = /* glsl */ `
+uniform float uGlow, uOpacity;
+varying vec3 vN, vView, vLocal;
 
-void main() {
-  vec3 N = normalize(vNormal);
-  vec3 V = normalize(vViewDir);
-  vec3 L = normalize(vec3(0.66, 0.52, 0.54));
-  vec3 H = normalize(L + V);
-
-  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.3);
-  float spec = pow(max(dot(N, H), 0.0), 64.0);
-  float ndl = max(dot(N, L), 0.0);
-
-  vec3 deepEmerald = vec3(0.05, 0.44, 0.08);
-  vec3 brightLime = vec3(0.16, 0.88, 0.19);
-  vec3 warmSpec = vec3(1.0, 0.94, 0.82);
-
-  vec3 col = mix(deepEmerald, brightLime, 0.34 + ndl * 0.46 + fresnel * 0.38);
-  col += warmSpec * spec * 1.15;
-  col += vec3(0.06, 0.46, 0.09) * (uGlow * 0.48 + fresnel * 0.25);
-
-  float alpha = clamp((0.86 + fresnel * 0.14) * uOpacity, 0.0, 1.0);
-  gl_FragColor = vec4(col, alpha);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
+float fleck(vec3 p) {
+  p = fract(p * .1031);
+  p += dot(p,p.yzx+33.33);
+  return fract((p.x+p.y)*p.z);
 }
-`;
-
-const LOW_TIER_SHELL_VERT = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vNormal;
-varying vec3 vViewDir;
 
 void main() {
-  vUv = uv;
-  vec4 worldPos = modelMatrix * vec4(position, 1.0);
-  vNormal = normalize(mat3(modelMatrix) * normal);
-  vViewDir = normalize(cameraPosition - worldPos.xyz);
-  gl_Position = projectionMatrix * viewMatrix * worldPos;
-}
-`;
-
-const LOW_TIER_SHELL_FRAG = /* glsl */ `
-uniform sampler2D uMap;
-uniform float uGlow;
-uniform float uOpacity;
-varying vec2 vUv;
-varying vec3 vNormal;
-varying vec3 vViewDir;
-
-void main() {
-  vec4 texel = texture2D(uMap, vUv);
-  vec3 N = normalize(vNormal);
-  vec3 V = normalize(vViewDir);
-  vec3 L = normalize(vec3(0.66, 0.52, 0.54));
-  vec3 H = normalize(L + V);
-
-  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.5);
-  float spec = pow(max(dot(N, H), 0.0), 72.0);
-  float ndl = max(dot(N, L), 0.0);
-
-  float isGreen = clamp((texel.g - max(texel.r, texel.b)) * 2.2, 0.0, 1.0);
-  vec3 lit = texel.rgb * (0.46 + 0.62 * ndl);
-  lit += vec3(0.08, 0.52, 0.10) * isGreen * (uGlow * 0.55 + fresnel * 0.24);
-  lit += vec3(1.0, 0.96, 0.88) * spec * 1.1;
-
-  gl_FragColor = vec4(lit, clamp(uOpacity, 0.0, 1.0));
+  vec3 N = normalize(vN);
+  vec3 V = normalize(vView);
+  vec3 L = normalize(vec3(.78,.54,.81));
+  vec3 R = reflect(-V,N);
+  vec3 T = refract(-V,N,1./1.49);
+  float facing = clamp(dot(N,V),0.,1.);
+  float grazing = 1. - facing;
+  float path = 1.8 * max(.15,dot(-T,N));
+  float edge = 1. - smoothstep(.001,.21,grazing);
+  float focus = max(0.,dot(normalize(T-vec3(.52,.37,-.62)), normalize(-L)));
+  float density = .06 + .94 * smoothstep(-.42,1.,dot(N,L));
+  float scatter = .5 + .5 * sin(vLocal.y*95.+vLocal.x*38.) * sin(vLocal.x*66.+vLocal.z*99.);
+  float noise = fleck(floor(vLocal*236.))-.5;
+  float surface = scatter*.024 + noise*.066;
+  // Beer absorption in the core gives way to a brighter thin edge where
+  // light from the page collects inside the casting.
+  vec3 through = exp(-vec3(2.20,.62,1.79)*path);
+  vec3 green = through * vec3(1.,.94,.54) * (.27 + density*.70 + surface + .13*uGlow);
+  float ring = exp(-70.*pow(abs(grazing-.54),2.));
+  vec3 bounce = vec3(.15,.28,.032) * (ring*.54 + grazing*.62);
+  green += bounce * (.2 + .8*max(0.,dot(R,normalize(vec3(-.5,-.7,-.5)))));
+  green += vec3(.047,.15,.024) * (.56+.4*surface)*pow(focus,12.)*edge;
+  green *= .57 + .43 * smoothstep(.001,.132,vLocal.z);
+  green *= 1. - .72*smoothstep(.53,.96,grazing);
+  // Irregular pin highlights surrounded by diffuse window reflections.
+  float glint = clamp(dot(R,L)+.005*noise,0.,1.);
+  vec2 windowUv = mat2(.91,-.42,.42,.91)*(R.xy-L.xy);
+  float pane = (1.-smoothstep(.135,.175,abs(windowUv.x))) *
+               (1.-smoothstep(.072,.093,abs(windowUv.y))) * smoothstep(.15,.3,R.z);
+  float bars = smoothstep(.006,.016,abs(windowUv.x+.045));
+  vec3 light = vec3(1.,.90,.74) *
+    (.21*pow(glint,18.) + 1.7*pow(glint,420.) + .53*pane*bars);
+  float rim = clamp(dot(R,normalize(vec3(-.81,.25,-.45))),0.,1.);
+  light += vec3(.60,.84,1.) * (.18*pow(rim,42.)+.09*pow(grazing,6.));
+  gl_FragColor = vec4(green + light, uOpacity);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -119,9 +98,7 @@ function traceOrganicSegment(
     const t = i / steps;
     const envelope = Math.sin(t * Math.PI);
     const wave =
-      (Math.sin(t * 9.5 + seed * 3.1) * 0.6 + Math.cos(t * 17.0 - seed * 5.7) * 0.4) *
-      wobbleAmp *
-      envelope;
+      (Math.sin(t * 9.5 + seed * 3.1) * 0.6 + Math.cos(t * 17.0 - seed * 5.7) * 0.4) * wobbleAmp * envelope;
     const px = x0 + dx * t + nx * wave;
     const py = y0 + dy * t + ny * wave;
     if (i === 0 && moveToFirst) {
@@ -140,8 +117,7 @@ interface ShellTextureSet {
 }
 
 /**
- * Generates exact 1:1 1024x1024 polar-mapped carapace textures matching CB6A29D8,
- * 000A2C94, and 4A8E517C:
+ * Generates the 512x512 polar-mapped carapace textures.
  *   1. Central rounded pentagon plate at dome apex
  *   2. Wide front collar plate facing the head (+X / right of canvas)
  *   3. Two lateral side plates
@@ -150,10 +126,10 @@ interface ShellTextureSet {
  * glossy black equator band.
  */
 function createShellTextures(): ShellTextureSet {
-  const size = 1024;
+  const size = 512;
   const cx = size * 0.5;
   const cy = size * 0.5;
-  const rimR = 468; // maps to polar UV edge r=0.457
+  const rimR = size * 0.457; // maps to polar UV edge r=0.457
 
   const albedoCanvas = document.createElement('canvas');
   albedoCanvas.width = size;
@@ -197,10 +173,10 @@ function createShellTextures(): ShellTextureSet {
 
   // Base rich vivid emerald-lime gradient mimicking translucent green resin dome
   const greenGrad = aCtx.createRadialGradient(cx + 28, cy - 16, 20, cx, cy, innerRimR * 1.06);
-  greenGrad.addColorStop(0.0, '#27f036');
-  greenGrad.addColorStop(0.42, '#16da26');
-  greenGrad.addColorStop(0.78, '#10be21');
-  greenGrad.addColorStop(1.0, '#0a9619');
+  greenGrad.addColorStop(0.0, '#28b466');
+  greenGrad.addColorStop(0.42, '#0b995a');
+  greenGrad.addColorStop(0.78, '#0d7e48');
+  greenGrad.addColorStop(1.0, '#065638');
 
   const drawInnerRimPath = (ctx: CanvasRenderingContext2D, rScale = 1.0) => {
     ctx.beginPath();
@@ -231,7 +207,7 @@ function createShellTextures(): ShellTextureSet {
     const dist = Math.sqrt(hash2D(i, 4.3)) * innerRimR * 0.92;
     const bx = cx + Math.cos(angle) * dist;
     const by = cy + Math.sin(angle) * dist;
-    const br = 24 + hash2D(i, 9.1) * 72;
+    const br = 12 + hash2D(i, 9.1) * 36;
     const g = aCtx.createRadialGradient(bx, by, 2, bx, by, br);
     const bright = i % 2 === 0;
     g.addColorStop(0, bright ? 'rgba(92, 255, 86, 0.14)' : 'rgba(6, 118, 22, 0.15)');
@@ -246,9 +222,9 @@ function createShellTextures(): ShellTextureSet {
   // Emissive green base (strictly green plates glow, black lines stay deep crisp black)
   drawInnerRimPath(eCtx, 1.0);
   const eGrad = eCtx.createRadialGradient(cx + 22, cy - 10, 12, cx, cy, innerRimR);
-  eGrad.addColorStop(0.0, '#1aa824');
-  eGrad.addColorStop(0.75, '#0e8518');
-  eGrad.addColorStop(1.0, '#096312');
+  eGrad.addColorStop(0.0, '#168747');
+  eGrad.addColorStop(0.75, '#05642e');
+  eGrad.addColorStop(1.0, '#064a20');
   eCtx.fillStyle = eGrad;
   eCtx.fill();
 
@@ -262,7 +238,7 @@ function createShellTextures(): ShellTextureSet {
   bCtx.fillStyle = '#c4c4c4';
   bCtx.fill();
 
-  // Exact 6-plate vertices matching CB6A29D8 & 000A2C94
+  // Six plate boundaries from the charm.
   const vFrontL = pt(0.35, 0.25);
   const vFrontR = pt(0.35, -0.25);
   const vBackR = pt(-0.08, -0.35);
@@ -270,20 +246,16 @@ function createShellTextures(): ShellTextureSet {
   const vBackL = pt(-0.08, 0.35);
 
   // Radial seam endpoints anchored cleanly into the outer thick black band
-  const rFrontL = pt(0.62, 0.60);
-  const rFrontR = pt(0.62, -0.60);
+  const rFrontL = pt(0.62, 0.6);
+  const rFrontR = pt(0.62, -0.6);
   const rBackL = pt(-0.29, 0.81);
   const rBackR = pt(-0.29, -0.81);
   const rRear = pt(-0.88, 0.0);
 
-  const paintSeamsOnContext = (
-    ctx: CanvasRenderingContext2D,
-    color: string,
-    lineWidth: number,
-  ) => {
+  const paintSeamsOnContext = (ctx: CanvasRenderingContext2D, color: string, lineWidth: number) => {
     ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
+    ctx.lineWidth = lineWidth * 0.5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -313,7 +285,7 @@ function createShellTextures(): ShellTextureSet {
 
     // Thick outer glossy black equator band ring
     drawInnerRimPath(ctx, 1.015);
-    ctx.lineWidth = 18;
+    ctx.lineWidth = 9;
     ctx.stroke();
 
     ctx.restore();
@@ -330,7 +302,7 @@ function createShellTextures(): ShellTextureSet {
   aCtx.save();
   drawInnerRimPath(aCtx, 1.12);
   aCtx.strokeStyle = '#0e120f';
-  aCtx.lineWidth = 112;
+  aCtx.lineWidth = 56;
   aCtx.stroke();
   aCtx.restore();
 
@@ -340,7 +312,7 @@ function createShellTextures(): ShellTextureSet {
   bCtx.save();
   drawInnerRimPath(bCtx, 1.09);
   bCtx.strokeStyle = '#a8a8a8';
-  bCtx.lineWidth = 76;
+  bCtx.lineWidth = 38;
   bCtx.stroke();
   bCtx.restore();
 
@@ -350,7 +322,7 @@ function createShellTextures(): ShellTextureSet {
   // Emissive: strictly kill glow on all black seams & outer rim border
   paintSeamsOnContext(eCtx, '#000000', 54);
 
-  // Extra subtle hand-painted glossy flecks along the black enamel grooves (matches real photo macro!)
+  // Extra subtle hand-painted glossy flecks along the black enamel grooves
   for (let i = 0; i < 120; i++) {
     const th = hash2D(i, 15.2) * Math.PI * 2;
     const rad = innerRimR * (0.98 + hash2D(i, 21.8) * 0.16);
@@ -358,7 +330,7 @@ function createShellTextures(): ShellTextureSet {
     const sy = cy + Math.sin(th) * rad;
     aCtx.fillStyle = `rgba(38, 44, 40, ${0.14 + hash2D(i, 3.3) * 0.18})`;
     aCtx.beginPath();
-    aCtx.arc(sx, sy, 2.2 + hash2D(i, 5.1) * 3.5, 0, Math.PI * 2);
+    aCtx.arc(sx, sy, 0.9 + hash2D(i, 5.1) * 1.5, 0, Math.PI * 2);
     aCtx.fill();
   }
 
@@ -387,15 +359,15 @@ function createShellTextures(): ShellTextureSet {
  * resting flush on z=0.0 and a cute recessed oval mouth dimple low on the front snout.
  */
 function createHeadGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.162, 48, 36);
+  const geo = new THREE.SphereGeometry(0.152, 48, 36);
   const pos = geo.attributes.position as THREE.BufferAttribute;
 
   // Transform into turtle local coords (center z=0.146, +X forward, +Z up)
-  const cx = 0.146;
-  const cz = 0.146;
+  const cx = 0.162;
+  const cz = 0.137;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i) * 0.96; // slightly oblate front-to-back
-    let y = pos.getY(i) * 1.03; // generously wide chubby cheeks matching CB6A29D8
+    let y = pos.getY(i) * 1.03; // generously wide chubby cheeks
     let z = pos.getZ(i) * 0.92;
 
     // Slight gentle snout puff forward-low
@@ -403,7 +375,7 @@ function createHeadGeometry(): THREE.BufferGeometry {
       x *= 1.045;
     }
 
-    // Slight soft flattening along the lower chin so it rests flush on z=0.0 like E13B6BE3
+    // Slight soft flattening along the lower chin so it rests flush on z=0.0
     const worldZ = z + cz;
     let clampedZ = worldZ;
     if (worldZ < 0.032) {
@@ -412,7 +384,7 @@ function createHeadGeometry(): THREE.BufferGeometry {
     }
     clampedZ = Math.max(0.001, clampedZ);
 
-    // Subtle cute recessed oval mouth dimple low on the front snout (matches C9EEA8FC)
+    // Subtle cute recessed oval mouth dimple low on the front snout
     const wx = x + cx;
     const wy = y;
     const wz = clampedZ;
@@ -438,9 +410,9 @@ function createHeadGeometry(): THREE.BufferGeometry {
  * so all 6 painted plates and the thick black equator band wrap with zero distortion.
  */
 function createShellDomeGeometry(): THREE.BufferGeometry {
-  const rx = 0.168;
-  const ry = 0.154;
-  const rz = 0.146;
+  const rx = 0.175;
+  const ry = 0.163;
+  const rz = 0.122;
   const phiMax = Math.PI * 0.56;
   const geo = new THREE.SphereGeometry(1, 56, 32, 0, Math.PI * 2, 0, phiMax);
   // Rotate so pole (apex) faces +Z instead of +Y
@@ -449,8 +421,8 @@ function createShellDomeGeometry(): THREE.BufferGeometry {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const uv = geo.attributes.uv as THREE.BufferAttribute;
 
-  const cx = -0.092;
-  const baseZ = 0.072;
+  const cx = -0.098;
+  const baseZ = 0.093;
 
   for (let i = 0; i < pos.count; i++) {
     const nx = pos.getX(i);
@@ -463,7 +435,7 @@ function createShellDomeGeometry(): THREE.BufferGeometry {
     const angle = Math.atan2(ny, nx);
     uv.setXY(i, 0.5 + Math.cos(angle) * rUv, 0.5 + Math.sin(angle) * rUv);
 
-    // Slight gentle organic saddle curve matching side profile E13B6BE3
+    // Slight gentle organic saddle curve
     const domeZ = nz * rz + 0.012 * (1.0 - nx * nx);
     const rimFlare = 1.0 + Math.pow(phi / phiMax, 3.0) * 0.04;
     pos.setXYZ(i, cx + nx * rx * rimFlare, ny * ry * rimFlare, Math.max(0.036, baseZ + domeZ));
@@ -477,11 +449,7 @@ function createShellDomeGeometry(): THREE.BufferGeometry {
  * Sculpts a chubby rounded stubby paw or plump rear bulb tail flattened cleanly
  * flush onto z = 0.0 along its underside.
  */
-function createRoundedPawGeometry(
-  lenX: number,
-  radY: number,
-  heightZ: number,
-): THREE.BufferGeometry {
+function createRoundedPawGeometry(lenX: number, radY: number, heightZ: number): THREE.BufferGeometry {
   const geo = new THREE.SphereGeometry(1, 24, 18);
   const pos = geo.attributes.position as THREE.BufferAttribute;
 
@@ -508,14 +476,13 @@ function createRoundedPawGeometry(
 }
 
 /**
- * 1:1 sculpted digital clone of the real translucent green Teeny Turtle charm
- * matching references 000A2C94, E13B6BE3, CB6A29D8, C9EEA8FC, and 4A8E517C.
+ * Sculpted Teeny Turtle charm seated on the curved journal surface.
  */
 export class GlassTurtle {
   public readonly group: THREE.Group;
   private readonly innerGroup: THREE.Group;
-  private readonly bodyMat: THREE.MeshPhysicalMaterial | THREE.ShaderMaterial;
-  private readonly shellMat: THREE.MeshPhysicalMaterial | THREE.ShaderMaterial;
+  private readonly bodyMat: THREE.ShaderMaterial;
+  private readonly shellMat: THREE.MeshPhysicalMaterial;
   private readonly rimBandMat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
   private readonly eyeMat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
   private readonly mouthMat: THREE.MeshStandardMaterial;
@@ -531,9 +498,9 @@ export class GlassTurtle {
   private uvV = 0.25;
   private lastOffsetU = Number.NaN;
   private lastOffsetV = Number.NaN;
-  private readonly baseScale = 1.0; // exact total charm length ~0.62 units
-  private readonly baseRotZ = 0.68; // oriented facing upper-right toward warm sunlight beam
-  private readonly isPhysical: boolean;
+  private baseScale = 1.11;
+  private heightScale = 1;
+  private readonly baseRotZ = -2.28;
 
   constructor(qualityTier: QualityTier) {
     this.group = new THREE.Group();
@@ -542,7 +509,12 @@ export class GlassTurtle {
     this.innerGroup.name = 'teeny-turtle-body';
     this.group.add(this.innerGroup);
 
-    this.isPhysical = qualityTier !== 'low';
+    this.bodyMat = new THREE.ShaderMaterial({
+      vertexShader: JADE_VERTEX,
+      fragmentShader: JADE_FRAGMENT,
+      transparent: true,
+      uniforms: { uGlow: { value: 0 }, uOpacity: { value: 0 } },
+    });
     this.shellTextures = createShellTextures();
     this.disposables.push(
       this.shellTextures.albedo,
@@ -551,102 +523,45 @@ export class GlassTurtle {
       this.shellTextures.emissive,
     );
 
-    if (this.isPhysical) {
-      this.bodyMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#22dc28'),
-        emissive: new THREE.Color('#0c7816'),
-        emissiveIntensity: 0.62,
-        roughness: 0.06,
-        metalness: 0.02,
-        transmission: 0.68,
-        ior: 1.50,
-        thickness: 0.42,
-        attenuationColor: new THREE.Color('#12a41b'),
-        attenuationDistance: 0.34,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.035,
-        envMapIntensity: 2.25,
-        transparent: true,
-        opacity: 0.98,
-      });
+    this.shellMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: this.shellTextures.albedo,
+      bumpMap: this.shellTextures.bump,
+      bumpScale: 0.0036,
+      roughnessMap: this.shellTextures.roughness,
+      roughness: 1.0, // modulated by roughnessMap (0.07 plates / 0.18 black seams)
+      metalness: 0.02,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: this.shellTextures.emissive,
+      emissiveIntensity: 0.56,
+      clearcoat: qualityTier === 'low' ? 0 : 0.68,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.06,
+      transparent: true,
+      opacity: 1.0,
+    });
 
-      this.shellMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#ffffff'),
-        map: this.shellTextures.albedo,
-        bumpMap: this.shellTextures.bump,
-        bumpScale: 0.011,
-        roughnessMap: this.shellTextures.roughness,
-        roughness: 1.0, // modulated by roughnessMap (0.07 plates / 0.18 black seams)
-        metalness: 0.02,
-        emissive: new THREE.Color('#ffffff'),
-        emissiveMap: this.shellTextures.emissive,
-        emissiveIntensity: 0.56,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        envMapIntensity: 2.15,
-        transparent: true,
-        opacity: 1.0,
-      });
+    this.rimBandMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#111512'),
+      roughness: 0.16,
+      metalness: 0.04,
+      clearcoat: qualityTier === 'low' ? 0 : 0.68,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.15,
+      transparent: true,
+      opacity: 1.0,
+    });
 
-      this.rimBandMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#111512'),
-        roughness: 0.16,
-        metalness: 0.04,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.9,
-        transparent: true,
-        opacity: 1.0,
-      });
-
-      this.eyeMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#050706'),
-        roughness: 0.05,
-        metalness: 0.08,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.02,
-        envMapIntensity: 2.5,
-        transparent: true,
-        opacity: 1.0,
-      });
-    } else {
-      this.bodyMat = new THREE.ShaderMaterial({
-        vertexShader: LOW_TIER_BODY_VERT,
-        fragmentShader: LOW_TIER_BODY_FRAG,
-        transparent: true,
-        uniforms: {
-          uGlow: { value: 0.25 },
-          uOpacity: { value: 0.0 },
-        },
-      });
-
-      this.shellMat = new THREE.ShaderMaterial({
-        vertexShader: LOW_TIER_SHELL_VERT,
-        fragmentShader: LOW_TIER_SHELL_FRAG,
-        transparent: true,
-        uniforms: {
-          uMap: { value: this.shellTextures.albedo },
-          uGlow: { value: 0.25 },
-          uOpacity: { value: 0.0 },
-        },
-      });
-
-      this.rimBandMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#111512'),
-        roughness: 0.18,
-        metalness: 0.06,
-        transparent: true,
-        opacity: 1.0,
-      });
-
-      this.eyeMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#050706'),
-        roughness: 0.05,
-        metalness: 0.12,
-        transparent: true,
-        opacity: 1.0,
-      });
-    }
+    this.eyeMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#050706'),
+      roughness: 0.11,
+      metalness: 0.08,
+      clearcoat: qualityTier === 'low' ? 0 : 0.68,
+      clearcoatRoughness: 0.02,
+      envMapIntensity: 1.2,
+      transparent: true,
+      opacity: 1.0,
+    });
 
     this.mouthMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#0b5812'),
@@ -658,13 +573,7 @@ export class GlassTurtle {
       opacity: 0.92,
     });
 
-    this.disposables.push(
-      this.bodyMat,
-      this.shellMat,
-      this.rimBandMat,
-      this.eyeMat,
-      this.mouthMat,
-    );
+    this.disposables.push(this.bodyMat, this.shellMat, this.rimBandMat, this.eyeMat, this.mouthMat);
 
     // 1. Oversized low-slung round bulbous head (snout reaches ~+0.305)
     const headGeo = createHeadGeometry();
@@ -674,29 +583,27 @@ export class GlassTurtle {
     this.innerGroup.add(head);
     this.disposables.push(headGeo);
 
-    // 2. Tiny recessed oval mouth dimple low on the front snout (matches C9EEA8FC)
-    const mouthGeo = new THREE.SphereGeometry(0.017, 16, 12);
-    mouthGeo.scale(0.55, 1.32, 0.72);
-    const mouth = new THREE.Mesh(mouthGeo, this.mouthMat);
-    mouth.position.set(0.249, 0.0, 0.044);
-    mouth.rotation.y = 0.26;
-    mouth.renderOrder = 3;
+    // Raise the eyes along the hand-cast cheeks so they remain readable
+    // from the journal's high camera, with a shallow curved snout dimple.
+    const lipPath = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0.286, -0.034, 0.209),
+      new THREE.Vector3(0.3, 0, 0.195),
+      new THREE.Vector3(0.286, 0.034, 0.209),
+    );
+    const lipGeo = new THREE.TubeGeometry(lipPath, 16, 0.0048, 6, false);
+    const mouth = new THREE.Mesh(lipGeo, this.mouthMat);
+    mouth.renderOrder = 4;
     this.innerGroup.add(mouth);
-    this.disposables.push(mouthGeo);
+    this.disposables.push(lipGeo);
 
-    // 3. Wide-set tiny glossy jet-black bead eyes on left/right lower-front cheeks
-    const eyeGeo = new THREE.SphereGeometry(0.022, 18, 16);
+    const eyeGeo = new THREE.SphereGeometry(0.0195, 20, 14);
     this.disposables.push(eyeGeo);
-    const eyeL = new THREE.Mesh(eyeGeo, this.eyeMat);
-    eyeL.position.set(0.224, 0.135, 0.126);
-    eyeL.scale.set(0.95, 0.85, 1.04);
-    eyeL.renderOrder = 4;
-
-    const eyeR = new THREE.Mesh(eyeGeo, this.eyeMat);
-    eyeR.position.set(0.224, -0.135, 0.126);
-    eyeR.scale.set(0.95, 0.85, 1.04);
-    eyeR.renderOrder = 4;
-    this.innerGroup.add(eyeL, eyeR);
+    for (const sign of [-1, 1]) {
+      const eye = new THREE.Mesh(eyeGeo, this.eyeMat);
+      eye.position.set(0.242, sign * 0.091, 0.225);
+      eye.renderOrder = 4;
+      this.innerGroup.add(eye);
+    }
 
     // 4. Thick short rounded neck smoothly bridging head into front collar of shell
     const neckGeo = new THREE.SphereGeometry(0.114, 28, 20);
@@ -743,7 +650,7 @@ export class GlassTurtle {
     this.innerGroup.add(shell);
     this.disposables.push(shellGeo);
 
-    // 7. Physical glossy charcoal-black equator rim lip framing the shell edge (E13B6BE3)
+    // 7. Physical glossy charcoal-black equator rim lip framing the shell edge
     const rimGeo = new THREE.TorusGeometry(1.0, 0.088, 12, 52);
     const rimPos = rimGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < rimPos.count; i++) {
@@ -751,14 +658,9 @@ export class GlassTurtle {
       const ty = rimPos.getY(i);
       const tz = rimPos.getZ(i);
       const angle = Math.atan2(ty, tx);
-      // Gentle natural arch matching side-profile rim line in E13B6BE3
+      // Gentle natural arch
       const archLift = 0.011 * Math.cos(angle * 2.0);
-      rimPos.setXYZ(
-        i,
-        -0.092 + tx * 0.171,
-        ty * 0.157,
-        Math.max(0.042, 0.056 + tz * 0.14 + archLift),
-      );
+      rimPos.setXYZ(i, -0.098 + tx * 0.175, ty * 0.163, Math.max(0.042, 0.083 + tz * 0.14 + archLift));
     }
     rimGeo.computeVertexNormals();
     const rimBand = new THREE.Mesh(rimGeo, this.rimBandMat);
@@ -767,28 +669,28 @@ export class GlassTurtle {
     this.innerGroup.add(rimBand);
     this.disposables.push(rimGeo);
 
-    // 8. Four short chubby rounded stubby paws flush with z = 0.0 (CB6A29D8)
+    // 8. Four short chubby rounded stubby paws flush with z = 0.0
     const frontPawGeo = createRoundedPawGeometry(0.072, 0.046, 0.068);
     const rearPawGeo = createRoundedPawGeometry(0.058, 0.044, 0.062);
     this.disposables.push(frontPawGeo, rearPawGeo);
 
     const flLeft = new THREE.Mesh(frontPawGeo, this.bodyMat);
-    flLeft.position.set(0.012, 0.156, 0.0);
+    flLeft.position.set(0.022, 0.172, 0.0);
     flLeft.rotation.z = 1.18; // slightly forward-outward
     flLeft.renderOrder = 2;
 
     const flRight = new THREE.Mesh(frontPawGeo, this.bodyMat);
-    flRight.position.set(0.012, -0.156, 0.0);
+    flRight.position.set(0.022, -0.172, 0.0);
     flRight.rotation.z = -1.18;
     flRight.renderOrder = 2;
 
     const rrLeft = new THREE.Mesh(rearPawGeo, this.bodyMat);
-    rrLeft.position.set(-0.184, 0.136, 0.0);
+    rrLeft.position.set(-0.201, 0.148, 0.0);
     rrLeft.rotation.z = 2.38; // chubby angled back-outward
     rrLeft.renderOrder = 2;
 
     const rrRight = new THREE.Mesh(rearPawGeo, this.bodyMat);
-    rrRight.position.set(-0.184, -0.136, 0.0);
+    rrRight.position.set(-0.201, -0.148, 0.0);
     rrRight.rotation.z = -2.38;
     rrRight.renderOrder = 2;
 
@@ -809,6 +711,13 @@ export class GlassTurtle {
     this.group.visible = false;
   }
 
+  public setPageScale(heightScale: number): void {
+    if (this.heightScale === heightScale) return;
+    this.heightScale = heightScale;
+    this.baseScale = 1.11 * Math.min(1, heightScale + 0.15);
+    this.lastOffsetV = Number.NaN;
+  }
+
   public setUv(u: number, v: number): void {
     this.uvU = u;
     this.uvV = v;
@@ -824,10 +733,7 @@ export class GlassTurtle {
   private seatOnPage(du: number, dv: number): void {
     const targetU = this.uvU + du;
     const targetV = this.uvV + dv;
-    if (
-      Math.abs(targetU - this.lastOffsetU) < 1e-5 &&
-      Math.abs(targetV - this.lastOffsetV) < 1e-5
-    ) {
+    if (Math.abs(targetU - this.lastOffsetU) < 1e-5 && Math.abs(targetV - this.lastOffsetV) < 1e-5) {
       return;
     }
     this.lastOffsetU = targetU;
@@ -835,6 +741,9 @@ export class GlassTurtle {
 
     getPageSurfacePointAndNormal(targetU, targetV, this.scratchPos, this.scratchNormal);
     this.group.position.copy(this.scratchPos);
+    this.group.position.y *= this.heightScale;
+    this.scratchNormal.y /= this.heightScale;
+    this.scratchNormal.normalize();
     this.scratchQuat.setFromUnitVectors(this.scratchUp, this.scratchNormal);
     this.group.quaternion.copy(this.scratchQuat);
   }
@@ -846,6 +755,7 @@ export class GlassTurtle {
     twinFlameWarmth: number,
     posOffset?: { du: number; dv: number; rotZ: number },
     timeSec?: number,
+    turnProgress = 0,
   ): void {
     const vis = THREE.MathUtils.clamp(visibility, 0, 1);
     if (vis <= 0.002) {
@@ -865,47 +775,20 @@ export class GlassTurtle {
     const scale = this.baseScale * (0.88 + 0.12 * easedVis);
     this.innerGroup.scale.set(scale, scale, scale);
 
-    // Smooth physical lift along local +Z so turning pages slide cleanly beneath with ZERO clipping
+    // Rise along the page normal as the paper peels away.
     const lift = THREE.MathUtils.clamp(liftHeight, 0, 1);
     const arcTilt = Math.sin(lift * Math.PI) * 0.08;
-    const gentleBreath =
-      timeSec !== undefined && lift < 0.01 ? Math.sin(timeSec * 1.15) * 0.0025 : 0;
+    const gentleBreath = timeSec !== undefined && lift < 0.01 ? Math.sin(timeSec * 1.15) * 0.0025 : 0;
 
-    this.innerGroup.position.z = (1.0 - easedVis) * 0.06 + lift * 0.62 + gentleBreath;
-    this.innerGroup.rotation.set(
-      arcTilt * 0.65,
-      -arcTilt,
-      this.baseRotZ + rotOffset,
-    );
+    this.innerGroup.position.z = (1.0 - easedVis) * 0.06 + keepsakeLift(lift, turnProgress) + gentleBreath;
+    this.innerGroup.rotation.set(arcTilt * 0.65, -arcTilt, this.baseRotZ + rotOffset);
 
-    if (this.isPhysical) {
-      const bMat = this.bodyMat as THREE.MeshPhysicalMaterial;
-      const sMat = this.shellMat as THREE.MeshPhysicalMaterial;
-      const rMat = this.rimBandMat as THREE.MeshPhysicalMaterial;
-      const eMat = this.eyeMat as THREE.MeshPhysicalMaterial;
-
-      bMat.opacity = easedVis;
-      bMat.emissiveIntensity = 0.50 + glowBoost * 0.44 + twinFlameWarmth * 0.24;
-      sMat.opacity = easedVis;
-      sMat.emissiveIntensity = 0.44 + glowBoost * 0.42 + twinFlameWarmth * 0.22;
-      rMat.opacity = easedVis;
-      eMat.opacity = easedVis;
-      this.mouthMat.opacity = 0.92 * easedVis;
-    } else {
-      const bMat = this.bodyMat as THREE.ShaderMaterial;
-      const sMat = this.shellMat as THREE.ShaderMaterial;
-      const rMat = this.rimBandMat as THREE.MeshStandardMaterial;
-      const eMat = this.eyeMat as THREE.MeshStandardMaterial;
-
-      const g = glowBoost + twinFlameWarmth * 0.45;
-      bMat.uniforms.uOpacity.value = easedVis;
-      bMat.uniforms.uGlow.value = g;
-      sMat.uniforms.uOpacity.value = easedVis;
-      sMat.uniforms.uGlow.value = g;
-      rMat.opacity = easedVis;
-      eMat.opacity = easedVis;
-      this.mouthMat.opacity = 0.92 * easedVis;
-    }
+    const glow = glowBoost + twinFlameWarmth * 0.45;
+    this.bodyMat.uniforms.uOpacity.value = easedVis;
+    this.bodyMat.uniforms.uGlow.value = glow;
+    this.shellMat.emissiveIntensity = 0.13 + glow * 0.19;
+    this.shellMat.opacity = this.rimBandMat.opacity = this.eyeMat.opacity = easedVis;
+    this.mouthMat.opacity = 0.84 * easedVis;
   }
 
   public dispose(): void {

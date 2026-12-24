@@ -59,12 +59,13 @@ float computeBurnArrival(vec2 uv, float seed, float protectVal, float edgeBurn) 
 
   // Outer-edge gentle singeing progression driven by edgeBurn
   float rightRim = smoothstep(0.87, 1.0, uv.x);
-  float bottomRim = smoothstep(0.12, 0.0, uv.y);
+  float bottomRim = 1.0 - smoothstep(0.0, 0.12, uv.y);
   float topCornerRim = smoothstep(0.86, 1.0, uv.y) * smoothstep(0.74, 1.0, uv.x);
   float rimFactor = clamp(rightRim * 0.85 + bottomRim * 0.75 + topCornerRim * 0.35, 0.0, 1.15);
 
   // Keep uBurn == 0 && edgeBurn == 0 strictly intact everywhere
-  float rawArrival = baseDist + macroNoise * 0.19 + fiberNoise * 0.075 + jagged + 0.08;
+  float fray = (vnoise(uv * 225.0 + seed) - 0.5) * 0.008;
+  float rawArrival = baseDist * 1.25 + macroNoise * 0.22 + fiberNoise * 0.105 + jagged + fray + 0.08;
   rawArrival -= rimFactor * edgeBurn * 0.12;
 
   // Protect active & upcoming lyric lines so text resists burning until cleared
@@ -73,5 +74,20 @@ float computeBurnArrival(vec2 uv, float seed, float protectVal, float edgeBurn) 
   // Allow slight rim singe when edgeBurn > 0, otherwise keep positive floor
   float floorVal = mix(0.062, 0.014, smoothstep(0.0, 0.35, edgeBurn));
   return max(floorVal, rawArrival);
+}
+
+// Signed distance to the deckle. A few loose fibres interrupt the cut line
+// without stealing a large circular bite from the writing area.
+float paperEdge(vec2 uv, float seed, float cover) {
+  vec2 q = abs(uv - 0.5);
+  float radius = uv.x > 0.5 && uv.y > 0.5 ? mix(0.077, 0.049, cover) : 0.018;
+  vec2 r = q - (0.496 - radius);
+  float contour = length(max(r, 0.0)) + min(max(r.x, r.y), 0.0) - radius;
+  if (contour > -0.024) {
+    float ripple = (vnoise(uv * 46.0 + seed) - 0.5) * 0.0036
+                 + (vnoise(uv * 314.0 - seed) - 0.5) * 0.0019;
+    contour += ripple * mix(1.0, 0.19, cover);
+  }
+  return -contour;
 }
 `;

@@ -14,7 +14,7 @@ float pageBaseHeight(vec2 uv) {
   float crown = 0.055 * sin(u * 3.14159265) * (0.72 + 0.28 * sin(v * 3.14159265));
   float rightSlope = -0.095 * smoothstep(0.58, 1.0, u);
   float topRightDrop = -0.14 * smoothstep(0.60, 1.0, u) * smoothstep(0.52, 1.0, v);
-  float bottomRightDrop = -0.045 * smoothstep(0.68, 1.0, u) * smoothstep(0.42, 0.0, v);
+  float bottomRightDrop = -0.045 * smoothstep(0.68, 1.0, u) * (1.0 - smoothstep(0.0, 0.42, v));
   float gentleWave = 0.012 * sin(v * 4.4 + 0.6) * smoothstep(0.08, 0.45, u);
 
   return -0.22 + spineLift + crown + rightSlope + topRightDrop + bottomRightDrop + gentleWave;
@@ -50,7 +50,7 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
   // Organic deckled border displacement along right, top, and bottom margins
   float rightMask = smoothstep(0.92, 1.0, clampedUv.x);
   float topMask = smoothstep(0.92, 1.0, clampedUv.y);
-  float bottomMask = smoothstep(0.08, 0.0, clampedUv.y);
+  float bottomMask = 1.0 - smoothstep(0.0, 0.08, clampedUv.y);
 
   float deckleR = (vnoise(vec2(clampedUv.y * 26.0, uBurnSeed * 3.1)) - 0.5) * 0.030;
   float deckleT = (vnoise(vec2(clampedUv.x * 24.0, uBurnSeed * 5.7 + 4.0)) - 0.5) * 0.026;
@@ -59,14 +59,8 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
   float deckleX = deckleR * rightMask * (1.0 - uIsCover * 0.65);
   float deckleY = (deckleT * topMask + deckleB * bottomMask) * (1.0 - uIsCover * 0.65);
 
-  // Gentle organic curved top-right corner silhouette matching the kit photographs
-  float dxTr = max(0.0, (clampedUv.x - 0.52) / 0.48);
-  float dyTr = max(0.0, (clampedUv.y - 0.52) / 0.48);
-  float radTr = sqrt(dxTr * dxTr + dyTr * dyTr);
-  float cornerPull = smoothstep(0.92, 1.42, radTr) * (1.0 - uIsCover * 0.55);
-
-  float localX = (clampedUv.x - 0.5) * uPageWidth + deckleX - cornerPull * 0.09;
-  float localY = (clampedUv.y - 0.5) * uPageHeight + deckleY - cornerPull * 0.16;
+  float localX = (clampedUv.x - 0.5) * uPageWidth + deckleX * 0.56;
+  float localY = (clampedUv.y - 0.5) * uPageHeight + deckleY * 0.56;
 
   float z = pageBaseHeight(clampedUv) + uStackOffsetZ;
 
@@ -77,7 +71,7 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
 
   // Burn rim curl (only on active/top sheet, never on cover or under-sheet)
   outBurnDelta = -1.0;
-  if (uIsUnderSheet < 0.5 && uIsCover < 0.5 && (uBurn > 0.0005 || uEdgeBurn > 0.0005)) {
+  if (uIsUnderSheet < 0.5 && uIsCover < 0.5 && uBurn > 0.0005) {
     float arrival = computeBurnArrival(clampedUv, uBurnSeed, protectVal, uEdgeBurn);
     float d = uBurn - arrival;
     outBurnDelta = d;
@@ -85,7 +79,7 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
     // Lift charred rim smoothly up (+Z) and slightly inward toward sheet center
     float liftZone = smoothstep(-0.10, 0.006, d);
     float microRipple = (vnoise(clampedUv * 28.0 + uBurnSeed * 4.3) - 0.5) * 0.028;
-    float curlHeight = liftZone * (0.14 + 0.075 * smoothstep(-0.02, 0.015, d) + microRipple);
+    float curlHeight = liftZone * (0.078 + 0.037 * smoothstep(-0.02, 0.015, d) + microRipple);
     z += curlHeight;
 
     // Pull curling edge slightly toward upper-left sheet center for believable shrinkage
@@ -94,36 +88,29 @@ vec3 displacePage(vec2 uv, float protectVal, out float outBurnDelta, out float o
     localY += inwardDir.y * liftZone * 0.048;
   }
 
-  // Seamless page-turn / cover-lift curl hinged tightly at spine (uv.x = 0)
+  // Roll the sheet around a travelling cylinder, then let the free edge
+  // drape down around the binding. Arc length is conserved through the bend.
   float t = clamp(uTurnProgress, 0.0, 1.0);
-  if (t > 0.0001) {
-    // Diagonal phase makes the lower-right corner lift before the upper-right
-    float hingeDist = clampedUv.x;
-    float cornerLead = (1.0 - clampedUv.y) * 0.24 * hingeDist;
-    float sweep = smoothstep(0.0, 1.0, t);
+  if (t > 0.0) {
+    float hinge = -0.5 * uPageWidth;
+    float bevel = (clampedUv.y - 0.5) * 0.17 * sin(t * 3.14159);
+    float axis = (1.035 - 1.58 * t + bevel) * uPageWidth;
+    float radius = mix(0.41, 0.32, smoothstep(0.32, 0.78, t));
+    float lengthOnArc = max(0.0, localX - hinge - axis);
+    float angle = min(3.14159, lengthOnArc / radius);
+    float tail = max(0.0, lengthOnArc - 3.14159 * radius);
+    localX -= lengthOnArc - radius * sin(angle) + tail;
+    z += radius * (1.0 - cos(angle));
+    localY -= (lengthOnArc - radius * sin(angle) + tail) * 0.042 * sin(t * 3.14159);
 
-    // Rotation angle around the spine hinge (swings 0 -> ~168 degrees leftward)
-    float localProgress = clamp(sweep * 1.18 + cornerLead * sin(sweep * 3.14159265) * 0.9, 0.0, 1.12);
-    float bendAngle = localProgress * (2.68 + 0.14 * (1.0 - clampedUv.y));
-
-    // Parabolic cylindrical lag so the sheet arcs gracefully instead of turning like a plank
-    float lagAngle = bendAngle * (0.62 + 0.38 * smoothstep(0.0, 1.0, hingeDist));
-    float radius = max(0.0, clampedUv.x * uPageWidth);
-    float spineX = -0.5 * uPageWidth;
-
-    float archedX = spineX + radius * cos(lagAngle);
-    float archedZ = z + radius * sin(lagAngle) * 0.88;
-
-    // Slight graceful lift of lower-right corner during first half of turn
-    float curlBell = sin(clamp(localProgress, 0.0, 1.0) * 3.14159265);
-    float cornerWave = curlBell * hingeDist * (1.0 - clampedUv.y) * 0.36;
-    float twistY = curlBell * hingeDist * (0.5 - clampedUv.y) * 0.14;
-
-    // Blend cleanly near spine so binding seam stays locked
-    float hingeMask = smoothstep(0.0, 0.08, hingeDist);
-    localX = mix(localX, archedX, hingeMask);
-    localY += twistY * hingeMask;
-    z = mix(z, archedZ + cornerWave, hingeMask);
+    // The reverse drops behind the spine, with a soft curve where it meets
+    // the desk. This keeps the trailing edge in continuous motion to the end.
+    float fold = hinge - mix(5.6, 0.22, smoothstep(0.33, 0.98, t));
+    float wrap = max(0.0, fold - localX);
+    float backAngle = min(3.14159, wrap / 0.69);
+    float backTail = max(0.0, wrap - 3.14159 * 0.69);
+    localX += wrap - 0.69 * sin(backAngle) + backTail;
+    z -= 0.69 * (1.0 - cos(backAngle));
   }
 
   // Distance to outer borders (used for hairline deckled edge silhouette & rim highlight)

@@ -1,46 +1,15 @@
-import { spawn } from 'node:child_process';
+import { preview } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
-const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const STILLS_DIR = '/Users/adam/.gemini/antigravity/brain/1d938d74-c878-49b9-a29e-9b3198cafeaf/stills-v2';
-const PORT = 4181;
-const BASE_URL = `http://127.0.0.1:${PORT}`;
-
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME_PATH = process.env.CHROME_PATH || (fs.existsSync(MAC_CHROME) ? MAC_CHROME : chromium.executablePath());
+const STILLS_DIR = path.resolve(process.env.STILLS_DIR || 'output/playwright/verification');
 fs.mkdirSync(STILLS_DIR, { recursive: true });
 
-function startPreviewServer() {
-  return new Promise((resolve, reject) => {
-    const proc = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--host', '127.0.0.1', '--strictPort'], {
-      cwd: process.cwd(),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let ready = false;
-    const onData = (chunk) => {
-      const s = chunk.toString();
-      if (!ready && (s.includes(String(PORT)) || s.includes('Local:'))) {
-        ready = true;
-        setTimeout(() => resolve(proc), 350);
-      }
-    };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
-    proc.on('error', reject);
-    proc.on('exit', (code) => {
-      if (!ready) reject(new Error(`vite preview exited early with code ${code}`));
-    });
-    setTimeout(() => {
-      if (!ready) {
-        ready = true;
-        resolve(proc);
-      }
-    }, 3000);
-  });
-}
-
 async function waitForApp(page) {
-  await page.waitForFunction(() => Boolean(window.__DEAR_ANYONE_DEBUG__), { timeout: 15000 });
+  await page.waitForFunction(() => Boolean(window.__DEAR_ANYONE_DEBUG__), null, { timeout: 15000 });
   await page.waitForTimeout(250);
 }
 
@@ -60,7 +29,10 @@ async function waitFrames(page, n = 6) {
 }
 
 async function run() {
-  const server = await startPreviewServer();
+  const server = process.env.VISUALIZER_URL ? null : await preview({
+    preview: { host: '127.0.0.1', port: 4181, strictPort: false },
+  });
+  const BASE_URL = (process.env.VISUALIZER_URL || server.resolvedUrls.local[0]).replace(/\/$/, '');
   const errors = [];
   const failedRequests = [];
   const checks = [];
@@ -72,11 +44,10 @@ async function run() {
       headless: true,
       args: [
         '--use-gl=angle',
-        '--use-angle=metal',
+        ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
         '--enable-webgl',
         '--enable-unsafe-swiftshader',
         '--ignore-gpu-blocklist',
-        '--no-sandbox',
         '--disable-dev-shm-usage',
       ],
     });
@@ -272,7 +243,7 @@ async function run() {
     if (!allOk) process.exitCode = 1;
   } finally {
     if (browser) await browser.close();
-    server.kill('SIGTERM');
+    await server?.close();
   }
 }
 

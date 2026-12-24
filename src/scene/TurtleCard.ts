@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { keepsakeLift } from './keepsakeLift';
+import { DESK_Z } from './DeskEnvironment';
+import { getPageSurfacePointAndNormal } from './JournalGeometry';
 
 function seededRand(seed: number): number {
   const s = Math.sin(seed * 91.3458) * 47453.5453;
@@ -7,7 +10,7 @@ function seededRand(seed: number): number {
 
 /**
  * Draws one of the 3 adorable olive-yellow illustrated cartoon baby turtles
- * from reference 523263E2:
+ * in the printed row.
  *   - 'walk-right': walking right, head raised, happy closed smile eye
  *   - 'upside-down': playfully flipped on its shell waving tiny feet, open cute eye
  *   - 'look-up-right': gentle smiling pose tilted upward-right
@@ -370,7 +373,7 @@ function drawOutlinedHeart(
 }
 
 /**
- * Renders the 1024x1280 1:1 keepsake card texture replicating references 523263E2 & 69B8D087.
+ * Draw the keepsake card on a 1024×1280 canvas.
  */
 function createCardTexture(): THREE.CanvasTexture {
   const W = 1024;
@@ -412,33 +415,36 @@ function createCardTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#252726';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '500 54px "Avenir Next Rounded", "Quicksand", "Trebuchet MS", "Arial Rounded MT Bold", system-ui, sans-serif';
+  ctx.font = '600 54px "Trebuchet MS", Arial, sans-serif';
   // Draw with gentle rounded slightly quirky spacing
   const title = "YOU'RE TURTLEY AWESOME";
-  const tracking = 4.2;
+  const tracking = 3.0;
   let totalW = 0;
   for (let i = 0; i < title.length; i++) {
     totalW += ctx.measureText(title[i]).width + (i < title.length - 1 ? tracking : 0);
   }
+  ctx.translate(W * 0.5, 0);
+  ctx.scale((W * 0.82) / totalW, 1);
+  ctx.translate(-W * 0.5, 0);
   let curX = W * 0.5 - totalW * 0.5;
   for (let i = 0; i < title.length; i++) {
     const ch = title[i];
     const cw = ctx.measureText(ch).width;
     const microY = Math.sin(i * 2.1) * 1.1;
-    ctx.fillText(ch, curX + cw * 0.5, 162 + microY);
+    ctx.fillText(ch, curX + cw * 0.5, 136 + microY);
     curX += cw + tracking;
   }
   ctx.restore();
 
   // 2. Row of 3 cute hand-illustrated olive-yellow cartoon baby turtles
-  drawCartoonTurtle(ctx, 276, 368, 'walk-right', 1.38);
-  drawCartoonTurtle(ctx, 514, 372, 'upside-down', 1.40);
-  drawCartoonTurtle(ctx, 748, 368, 'look-up-right', 1.36);
+  drawCartoonTurtle(ctx, 250, 338, 'walk-right', 1.56);
+  drawCartoonTurtle(ctx, 522, 338, 'upside-down', 1.52);
+  drawCartoonTurtle(ctx, 776, 338, 'look-up-right', 1.57);
 
-  // 3. Center peeled white foam adhesive dot residue ring (matches 69B8D087!)
+  // 3. Center peeled white foam adhesive dot residue ring
   const dotX = W * 0.5 + 4;
   const dotY = H * 0.51;
-  const dotR = 39;
+  const dotR = 58;
 
   ctx.save();
   // Soft inner ring shadow left where Teeny Turtle was lifted onto the journal
@@ -482,7 +488,7 @@ function createCardTexture(): THREE.CanvasTexture {
   ctx.stroke();
   ctx.restore();
 
-  // Faint fine hairline lint flecks around peeled adhesive dot like 69B8D087
+  // Faint fine hairline lint flecks around peeled adhesive dot
   ctx.strokeStyle = 'rgba(85, 82, 74, 0.20)';
   ctx.lineWidth = 1.0;
   for (let i = 0; i < 16; i++) {
@@ -501,12 +507,15 @@ function createCardTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#2b2d2b';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const bodyFont =
-    '400 44px "Noteworthy", "Bradley Hand", "Patrick Hand", "Segoe Print", "Avenir Next", "Trebuchet MS", sans-serif';
+  const bodyFont = '400 55px "Kalam", "Bradley Hand", "Segoe Print", sans-serif';
   ctx.font = bodyFont;
+  const bodyScale = Math.min(1.15, (W * 0.84) / ctx.measureText('whenever you need a little cheer.').width);
+  ctx.translate(W * 0.5, 0);
+  ctx.scale(bodyScale, 1);
+  ctx.translate(-W * 0.5, 0);
 
-  ctx.fillText('All day, every day', W * 0.5, 922);
-  ctx.fillText('Teeny Turtle is always here,', W * 0.5, 1004);
+  ctx.fillText('All day, every day', W * 0.5, 1006);
+  ctx.fillText('Teeny Turtle is always here,', W * 0.5, 1104);
 
   // Line 3 with crisp little outlined heart inside "y♡u"
   const prefix = 'whenever y';
@@ -516,7 +525,7 @@ function createCardTexture(): THREE.CanvasTexture {
   const sufW = ctx.measureText(suffix).width;
   const line3W = preW + heartGap + sufW;
   const startX = W * 0.5 - line3W * 0.5;
-  const line3Y = 1086;
+  const line3Y = 1200;
 
   ctx.textAlign = 'left';
   ctx.fillText(prefix, startX, line3Y);
@@ -533,92 +542,74 @@ function createCardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Generates procedural crinkled clear cellophane outer sleeve bump + alpha sheen maps
- * inspired by reference 6D0B7FAD (diagonal crinkle creases + faint top heat-seal band).
- */
-function createCellophaneTextures(): { bump: THREE.CanvasTexture; alpha: THREE.CanvasTexture } {
-  const S = 512;
-  const bCanvas = document.createElement('canvas');
-  bCanvas.width = S;
-  bCanvas.height = S;
-  const bCtx = bCanvas.getContext('2d')!;
-
-  const aCanvas = document.createElement('canvas');
-  aCanvas.width = S;
-  aCanvas.height = S;
-  const aCtx = aCanvas.getContext('2d')!;
-
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, S, S);
-
-  aCtx.fillStyle = 'rgb(52,52,52)';
-  aCtx.fillRect(0, 0, S, S);
-
-  // Diagonal crisp crinkle folds matching 6D0B7FAD
-  for (let i = 0; i < 38; i++) {
-    const x0 = seededRand(i * 4.7 + 1) * S;
-    const y0 = seededRand(i * 6.3 + 2) * S;
-    const len = 80 + seededRand(i * 8.1) * 260;
-    const ang = -0.85 + seededRand(i * 3.9) * 1.1;
-    const x1 = x0 + Math.cos(ang) * len;
-    const y1 = y0 + Math.sin(ang) * len;
-
-    const gradB = bCtx.createLinearGradient(x0, y0, x1, y1);
-    gradB.addColorStop(0, 'rgba(220,220,220,0)');
-    gradB.addColorStop(0.45, 'rgba(235,235,235,0.45)');
-    gradB.addColorStop(0.55, 'rgba(30,30,30,0.42)');
-    gradB.addColorStop(1, 'rgba(128,128,128,0)');
-    bCtx.strokeStyle = gradB;
-    bCtx.lineWidth = 2.0 + seededRand(i * 9.3) * 4.0;
-    bCtx.beginPath();
-    bCtx.moveTo(x0, y0);
-    bCtx.lineTo(x1, y1);
-    bCtx.stroke();
-
-    aCtx.strokeStyle = `rgba(115,115,115,${0.08 + seededRand(i * 2.2) * 0.14})`;
-    aCtx.lineWidth = 1.6 + seededRand(i * 5.7) * 2.6;
-    aCtx.beginPath();
-    aCtx.moveTo(x0, y0);
-    aCtx.lineTo(x1, y1);
-    aCtx.stroke();
+/** Light catches the narrow gathered ridges, not the whole clear sleeve. */
+function sleeveTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 768;
+  c.height = 960;
+  const ctx = c.getContext('2d')!;
+  const { width: w, height: h } = c;
+  ctx.strokeStyle = 'rgba(255,251,230,.31)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+  ctx.fillStyle = 'rgba(255,246,218,.042)';
+  ctx.fillRect(2, 4, 30, h - 8);
+  ctx.fillRect(w - 32, 4, 30, h - 8);
+  ctx.fillRect(2, 8, w - 4, 22);
+  ctx.fillRect(2, h - 17, w - 4, 15);
+  ctx.fillRect(2, h * 0.19, w - 4, 7);
+  for (let i = 1; i <= 170; i++) {
+    const x = seededRand(i * 5.6);
+    const y = seededRand(i * 2.4);
+    const edge = i % 4;
+    const gathered = i > 64;
+    ctx.save();
+    ctx.translate(
+      gathered && edge < 2 ? (edge === 0 ? 0 : w) : w * x,
+      gathered && edge >= 2 ? (edge === 2 ? 0 : h) : h * y,
+    );
+    ctx.rotate((seededRand(i * 3.4) - 0.5) * 1.08 + [0, Math.PI, Math.PI / 2, -Math.PI / 2][edge]);
+    const len = (gathered ? 160 : 126) * seededRand(i * 2.81) + 26;
+    const size = seededRand(i * 0.33) * 9;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(len * 0.085, size * 0.9, len * 0.27, size * 0.4);
+    ctx.quadraticCurveTo(len * 0.42, -size * 0.8, len, size * 0.9);
+    ctx.quadraticCurveTo(len * 0.48, -size * 0.94, len * 0.35, -size * 0.2);
+    ctx.closePath();
+    ctx.fillStyle = gathered ? 'rgba(255,255,249,.091)' : 'rgba(255,255,240,.046)';
+    ctx.fill();
+    ctx.lineWidth = gathered ? 1.4 : 0.8;
+    ctx.strokeStyle = gathered ? 'rgba(255,255,249,.36)' : 'rgba(255,255,240,.1)';
+    ctx.stroke();
+    ctx.translate(-1, 3);
+    ctx.strokeStyle = gathered ? 'rgba(66,48,28,.12)' : 'rgba(66,48,28,.05)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len, size * 0.95);
+    ctx.stroke();
+    ctx.restore();
   }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
-  // Subtle horizontal cellophane heat-seal fold bar near upper 22% (seen in 6D0B7FAD)
-  const sealY = S * 0.21;
-  const sealGrad = aCtx.createLinearGradient(0, sealY - 12, 0, sealY + 12);
-  sealGrad.addColorStop(0, 'rgba(180,180,180,0)');
-  sealGrad.addColorStop(0.5, 'rgba(215,215,215,0.34)');
-  sealGrad.addColorStop(1, 'rgba(180,180,180,0)');
-  aCtx.fillStyle = sealGrad;
-  aCtx.fillRect(0, sealY - 12, S, 24);
-
-  // Faint glossy crinkled side seams
-  const rimGradL = aCtx.createLinearGradient(0, 0, 22, 0);
-  rimGradL.addColorStop(0, 'rgba(220,220,220,0.36)');
-  rimGradL.addColorStop(1, 'rgba(220,220,220,0)');
-  aCtx.fillStyle = rimGradL;
-  aCtx.fillRect(0, 0, 22, S);
-
-  const rimGradR = aCtx.createLinearGradient(S - 22, 0, S, 0);
-  rimGradR.addColorStop(0, 'rgba(220,220,220,0)');
-  rimGradR.addColorStop(1, 'rgba(220,220,220,0.36)');
-  aCtx.fillStyle = rimGradR;
-  aCtx.fillRect(S - 22, 0, 22, S);
-
-  const bump = new THREE.CanvasTexture(bCanvas);
-  bump.colorSpace = THREE.NoColorSpace;
-  bump.needsUpdate = true;
-
-  const alpha = new THREE.CanvasTexture(aCanvas);
-  alpha.colorSpace = THREE.NoColorSpace;
-  alpha.needsUpdate = true;
-
-  return { bump, alpha };
+function contactTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 320;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = 'rgba(8,5,4,.76)';
+  ctx.filter = 'blur(6px)';
+  ctx.fillRect(20, 32, 202, 254);
+  ctx.filter = 'blur(2px)';
+  ctx.fillRect(26, 34, 204, 252);
+  return new THREE.CanvasTexture(c);
 }
 
 /**
- * 1:1 keepsake card ("YOU'RE TURTLEY AWESOME") wrapped inside its crinkled clear
+ * Keepsake card ("YOU'RE TURTLEY AWESOME") wrapped inside its crinkled clear
  * cellophane sleeve resting on the dark walnut desk off the right margin of the journal.
  */
 export class TurtleCard {
@@ -628,12 +619,18 @@ export class TurtleCard {
   private readonly flapMesh: THREE.Mesh;
   private readonly cardFaceMat: THREE.MeshStandardMaterial;
   private readonly cardEdgeMat: THREE.MeshStandardMaterial;
-  private readonly sleeveMat: THREE.MeshPhysicalMaterial;
+  private readonly sleeveMat: THREE.MeshBasicMaterial;
+  private readonly shadowMat: THREE.MeshBasicMaterial;
+  private readonly shadowMesh: THREE.Mesh;
   private readonly flapMat: THREE.MeshStandardMaterial;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
-  private readonly basePos = new THREE.Vector3(3.22, -0.58, -0.52);
-  private readonly baseRotZ = -0.15;
+  private readonly basePos = new THREE.Vector3(3.03, -0.62, DESK_Z + 0.01);
+  private readonly normal = new THREE.Vector3(0, 0, 1);
+  private readonly up = new THREE.Vector3(0, 0, 1);
+  private readonly align = new THREE.Quaternion();
+  private baseRotZ = -0.19;
+  private onPage = false;
 
   constructor() {
     this.group = new THREE.Group();
@@ -646,14 +643,27 @@ export class TurtleCard {
     const cardThickness = 0.016;
 
     const cardTex = createCardTexture();
-    const { bump: cellBump, alpha: cellAlpha } = createCellophaneTextures();
-    this.disposables.push(cardTex, cellBump, cellAlpha);
+    const sleeve = sleeveTexture();
+    const contact = contactTexture();
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x170d09,
+      map: contact,
+      transparent: true,
+      depthWrite: false,
+    });
+    const shadowGeo = new THREE.PlaneGeometry(cardWidth * 1.25, cardHeight * 1.25);
+    this.shadowMesh = new THREE.Mesh(shadowGeo, this.shadowMat);
+    this.shadowMesh.position.z = -0.004;
+    this.shadowMesh.renderOrder = 2;
+    this.group.add(this.shadowMesh);
+    this.disposables.push(cardTex, sleeve, contact, shadowGeo, this.shadowMat);
 
     // Matte printed front face
     this.cardFaceMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#ffffff'),
+      color: new THREE.Color('#c8d7e7'),
       map: cardTex,
-      roughness: 0.91,
+      roughness: 0.99,
+      envMapIntensity: 0.21,
       metalness: 0.0,
       transparent: true,
       opacity: 1.0,
@@ -709,41 +719,32 @@ export class TurtleCard {
     this.disposables.push(flapGeo, this.flapMat);
 
     // Slightly oversized clear crinkled cellophane outer sleeve catching warm HDR highlights
-    const sleeveW = cardWidth + 0.10;
+    const sleeveW = cardWidth + 0.1;
     const sleeveH = cardHeight + 0.14;
     const sleeveGeo = new THREE.PlaneGeometry(sleeveW, sleeveH, 24, 28);
     const sPos = sleeveGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < sPos.count; i++) {
       const sx = sPos.getX(i);
       const sy = sPos.getY(i);
-      const wave =
-        Math.sin(sx * 9.5 + sy * 6.2) * 0.0038 +
-        Math.cos(sx * 14.0 - sy * 11.0) * 0.0025;
+      const wave = Math.sin(sx * 9.5 + sy * 6.2) * 0.0038 + Math.cos(sx * 14.0 - sy * 11.0) * 0.0025;
       // Gently curl outer margins down slightly over cardstock edges
       const edgeDrop =
         -Math.pow(Math.max(0, Math.abs(sx) - cardWidth * 0.48) / 0.09, 2) * 0.014 -
-        Math.pow(Math.max(0, Math.abs(sy) - cardHeight * 0.48) / 0.10, 2) * 0.014;
-      sPos.setZ(i, wave + edgeDrop);
+        Math.pow(Math.max(0, Math.abs(sy) - cardHeight * 0.48) / 0.1, 2) * 0.014;
+      const edge = Math.max(Math.abs(sx) / sleeveW, Math.abs(sy) / sleeveH);
+      const ripple = THREE.MathUtils.smoothstep(edge, 0.44, 0.5) * Math.sin(24 * sx + 11 * sy) * 0.014;
+      sPos.setXYZ(i, sx + ripple * 0.8, sy + ripple, wave + edgeDrop);
     }
     sleeveGeo.computeVertexNormals();
 
-    this.sleeveMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color('#fffcf2'),
-      bumpMap: cellBump,
-      bumpScale: 0.011,
-      roughness: 0.11,
-      metalness: 0.05,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: 2.2,
+    this.sleeveMat = new THREE.MeshBasicMaterial({
+      map: sleeve,
+      color: new THREE.Color(1.28, 1.19, 1.04),
       transparent: true,
-      opacity: 0.44,
-      alphaMap: cellAlpha,
       depthWrite: false,
-      side: THREE.FrontSide,
     });
     this.sleeveMesh = new THREE.Mesh(sleeveGeo, this.sleeveMat);
-    this.sleeveMesh.position.set(0, 0.015, cardThickness + 0.010);
+    this.sleeveMesh.position.set(0, 0.012, cardThickness + 0.019);
     this.sleeveMesh.renderOrder = 5;
     this.group.add(this.sleeveMesh);
     this.disposables.push(sleeveGeo);
@@ -753,31 +754,52 @@ export class TurtleCard {
     this.group.visible = false;
   }
 
-  public update(visibility: number, warmth = 0.0): void {
-    const vis = THREE.MathUtils.clamp(visibility, 0, 1);
-    if (vis <= 0.01) {
-      this.group.visible = false;
-      return;
+  public setLayout(rightReach: number, pageHeightScale = 1): void {
+    // A narrow desk would crop the message. Rest it on the reserved lower
+    // corner instead, matching the local slope and moving clear of page turns.
+    this.onPage = rightReach < 3.12;
+    if (this.onPage) {
+      const scale = THREE.MathUtils.clamp(pageHeightScale * 0.414, 0.26, 0.6);
+      getPageSurfacePointAndNormal(0.825, 0.157, this.basePos, this.normal);
+      this.basePos.y *= pageHeightScale;
+      this.normal.y /= pageHeightScale;
+      this.normal.normalize();
+      this.align.setFromUnitVectors(this.up, this.normal);
+      this.basePos.z += 0.024;
+      this.group.scale.setScalar(scale);
+      this.baseRotZ = -0.123;
+    } else {
+      const cap = THREE.MathUtils.mapLinear(
+        THREE.MathUtils.clamp(pageHeightScale, 0.65, 1),
+        0.65,
+        1,
+        0.66,
+        0.84,
+      );
+      const scale = THREE.MathUtils.clamp((rightReach - 2.17) / 1.95, 0.43, cap);
+      this.group.scale.setScalar(scale);
+      this.basePos.set(2.17 + scale * 0.97, 0.38 - scale * 0.99, DESK_Z + 0.01);
+      this.align.identity();
+      this.baseRotZ = -0.185;
     }
+  }
 
-    this.group.visible = true;
-    const eased = vis * vis * (3 - 2 * vis);
-
-    // Subtle serene settle onto the dark walnut desk surface (zero bounce)
-    this.group.position.set(
-      this.basePos.x + (1.0 - eased) * 0.18,
-      this.basePos.y - (1.0 - eased) * 0.08,
-      this.basePos.z + (1.0 - eased) * 0.03,
-    );
-    this.group.rotation.z = this.baseRotZ - (1.0 - eased) * 0.04;
-
-    this.cardFaceMat.opacity = eased;
-    this.cardEdgeMat.opacity = eased;
+  public update(visibility: number, warmth = 0, liftHeight = 0, turnProgress = 0): void {
+    this.group.visible = visibility > 0.01;
+    if (!this.group.visible) return;
+    const eased = THREE.MathUtils.smoothstep(visibility, 0, 1);
+    const lift = this.onPage ? liftHeight : 0;
+    const height = keepsakeLift(lift, turnProgress);
+    this.group.position.copy(this.basePos);
+    this.group.position.x += (1 - eased) * (this.onPage ? 0.04 : 0.13) - height * 0.115;
+    this.group.position.z += (1 - eased) * 0.032 + height;
+    this.group.quaternion.copy(this.align);
+    this.group.rotateZ(this.baseRotZ - (1 - eased) * 0.04);
+    this.cardFaceMat.opacity = this.cardEdgeMat.opacity = eased;
     this.flapMat.opacity = 0.92 * eased;
-
-    const wBoost = THREE.MathUtils.clamp(warmth, 0, 1);
-    this.sleeveMat.opacity = eased * (0.40 + wBoost * 0.22);
-    this.sleeveMat.envMapIntensity = 2.0 + wBoost * 0.70;
+    this.sleeveMat.opacity = eased * (0.43 + warmth * 0.21);
+    this.shadowMat.opacity = eased * (1 - Math.min(1, height)) * (this.onPage ? 0.49 : 0.98);
+    this.shadowMesh.position.z = -0.004 - height / this.group.scale.z;
   }
 
   public dispose(): void {

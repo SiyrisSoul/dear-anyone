@@ -60,13 +60,14 @@ void main() {
   float nShift = (fbm(vec2(uv.x * 2.8 + vSeed * 5.1, uv.y * 3.1 - uTime * 0.34)) - 0.5) * 0.38;
   float ribbonX = uv.x - 0.5 + drift + nShift * (0.35 + uv.y * 0.75);
 
-  float width = mix(0.11, 0.34, uv.y);
-  float core = exp(-pow(ribbonX / width, 2.0));
+  float width = mix(0.052, 0.21, uv.y);
+  float core = exp(-pow(abs(ribbonX) / width, 2.0));
   float wisp = fbm(vec2(uv.x * 4.5 + vSeed * 3.2, uv.y * 5.2 - uTime * 0.42));
   float strand = smoothstep(0.26, 0.78, wisp);
 
   // Delicate outer wisps + crisp subtle veil
-  float alpha = core * vFade * (0.45 + 0.55 * strand) * uOpacity;
+  float narrow = exp(-pow(abs(ribbonX + nShift * 0.45) / (width * 0.22), 2.0));
+  float alpha = (core * 0.51 + narrow * 0.49) * vFade * (0.42 + 0.58 * strand) * uOpacity;
   if (alpha < 0.004) discard;
 
   // Warm amber sunlit rim lighting catching upper-right edge wisps + bounce tint at base
@@ -167,8 +168,10 @@ export function createSmokeSystem(pageWidth: number, pageHeight: number, wispCou
       for (let i = 0; i < meshes.length; i++) {
         const mesh = meshes[i];
         const t = meshes.length > 1 ? i / (meshes.length - 1) : 0.5;
-        const baseOffsetU = 0.72 + t * 0.25 - progress * 0.34;
-        const baseOffsetV = 0.06 + t * 0.26 + progress * 0.24;
+        const radius = Math.max(0, progress - 0.08) * 0.77;
+        const angle = 0.27 + t * 1.16;
+        const baseOffsetU = 0.97 - Math.cos(angle) * radius;
+        const baseOffsetV = 0.04 + Math.sin(angle) * radius;
         const swayX = Math.sin(timeSec * 0.38 + seeds[i] * 9.0) * 0.045;
         const swayY = Math.cos(timeSec * 0.29 + seeds[i] * 7.0) * 0.02;
         mesh.position.x = (baseOffsetU - 0.5) * pageWidth + swayX;

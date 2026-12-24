@@ -1,7 +1,9 @@
+import { MARKER_GLSL } from './marker.glsl';
 import { BURN_FIELD_GLSL } from './burnField.glsl';
 
 export const PAGE_FRAGMENT_SHADER = /* glsl */ `
 ${BURN_FIELD_GLSL}
+${MARKER_GLSL}
 
 uniform sampler2D uPageTex;
 uniform sampler2D uProtectTex;
@@ -19,6 +21,7 @@ uniform float uAudioEnergy;
 uniform float uIsCover;
 uniform float uCoverEdgeFade;
 uniform float uTurtleVis;
+uniform float uHeightScale;
 uniform float uTurtleLift;
 uniform float uTurtleGlow;
 uniform vec2 uTurtlePos;
@@ -47,38 +50,19 @@ vec2 safeNormalize2(vec2 v, vec2 fallback) {
   return (l > 1e-5) ? (v / l) : fallback;
 }
 
-// Organic top-right curved corner deckle mask (matches EP photograph silhouettes)
-float pageSilhouetteAlpha(vec2 uv, float seed) {
-  // Top-right corner curve
-  vec2 trCenter = vec2(0.56, 0.44);
-  vec2 dTr = (uv - trCenter) / vec2(0.44, 0.56);
-  float cornerDist = length(max(dTr, vec2(0.0)));
-  float torn = (vnoise(vec2(uv.x * 38.0 + uv.y * 16.0, seed * 4.3)) - 0.5) * 0.024;
-  float rightDeckle = (vnoise(vec2(uv.y * 46.0, seed * 2.7)) - 0.5) * 0.014;
-  float topDeckle = (vnoise(vec2(uv.x * 42.0, seed * 6.1)) - 0.5) * 0.014;
-
-  if (uv.x > 0.62 && uv.y > 0.60) {
-    if (cornerDist + torn > 1.015) return 0.0;
-  }
-  if (uv.x > 0.992 + rightDeckle) return 0.0;
-  if (uv.y > 0.992 + topDeckle) return 0.0;
-  if (uv.y < 0.008 - topDeckle * 0.8) return 0.0;
-  return 1.0;
-}
-
 void main() {
   vec2 uv = clamp(vUv, 0.0, 1.0);
-
-  // Subtle organic deckled outline on non-cover sheets
-  if (uIsCover < 0.5) {
-    float sil = pageSilhouetteAlpha(uv, uBurnSeed);
-    if (sil < 0.5) discard;
-  }
+  float edge = paperEdge(uv, uBurnSeed, uIsCover);
+  if (edge < 0.0) discard;
 
   // Dedicated clean path for Dear-Anyone.jpg cover sheet (already photographed/lit!)
   if (uIsCover > 0.5) {
-    vec4 coverSample = texture2D(uPageTex, uv);
+    vec4 coverSample = texture2D(uPageTex, vec2(0.043 + 0.957 * uv.x, uv.y));
     vec3 coverCol = coverSample.rgb;
+    // Raking light along a thumb-worn cover, with the cloth at the hinge.
+    coverCol *= 0.72 + 0.28 * smoothstep(0.004, 0.049, uv.x);
+    float foil = 1.0 - smoothstep(0.0002, 0.0027, edge);
+    coverCol += vec3(0.31, 0.18, 0.064) * foil * smoothstep(0.0, 1.25, uv.x + uv.y - 0.25);
 
     // Gentle turn shading when cover curls open
     vec3 N = safeNormalize(vNormal, vec3(0.0, 0.0, 1.0));
@@ -90,7 +74,7 @@ void main() {
 
     // Slight darkening on back-face of curled cover
     if (!gl_FrontFacing) {
-      vec3 backPaper = vec3(0.14, 0.13, 0.11);
+      vec3 backPaper = vec3(0.075, 0.097, 0.088);
       float grain = (vnoise(uv * 95.0) - 0.5) * 0.03;
       coverCol = backPaper + grain;
     }
@@ -110,23 +94,11 @@ void main() {
     return;
   }
 
-  // Smooth organic curved top-right corner silhouette (zero flat seam crease!)
-  vec2 trCenter = vec2(0.50, 0.46);
-  vec2 dTr = max((uv - trCenter) / vec2(0.50, 0.54), vec2(0.0));
-  float cornerDist = length(dTr);
-  float cornerClip = 1.02 + (vnoise(uv * 24.0 + vec2(uBurnSeed * 2.7, 5.1)) - 0.5) * 0.014;
-  if (cornerDist > cornerClip && uv.x > 0.50 && uv.y > 0.46) {
-    discard;
-  }
-
-  // Sample pixel-exact burn arrival for cutout & 6-stage char curve
   float protectVal = texture2D(uProtectTex, uv).r;
-  float arrival = computeBurnArrival(uv, uBurnSeed, protectVal, uEdgeBurn);
-  float d = uBurn - arrival;
-
-  // Stage 6: real cutout revealing next sheet & cast shadow underneath
-  if (d > 0.015) {
-    discard;
+  float d = -1.0;
+  if (uBurn > 0.0005 && uv.x - uv.y > -0.10) {
+    d = uBurn - computeBurnArrival(uv, uBurnSeed, protectVal, uEdgeBurn);
+    if (d > 0.015) discard;
   }
 
   // Base handmade paper albedo (already contains multiplied ink, highlighter & rules)
@@ -138,103 +110,65 @@ void main() {
     albedo = vec3(0.62, 0.56, 0.47) + backFiber;
   }
 
-  // Cotton paper fiber normal perturbation (high-frequency + toothy medium grain)
-  float fScale = (uQualityTier > 0.5) ? 135.0 : 82.0;
-  float hC = vnoise(uv * fScale);
-  float hX = vnoise((uv + vec2(0.0028, 0.0)) * fScale);
-  float hY = vnoise((uv + vec2(0.0, 0.0028)) * fScale);
-  float fiberGrain = (fbm4(uv * 22.0 + vec2(3.7, 9.1)) - 0.5) * 0.055;
-  float fineGrain = (hC - 0.5) * 0.038;
-  albedo *= (1.0 + fiberGrain + fineGrain);
-
-  // Subtle surface roughness variation: slightly smoother where ink/highlighter sits
-  float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-  float inkSmooth = smoothstep(0.62, 0.25, luma);
+  // Fine roughness rides on the page in object space, independent of DPR.
+  vec2 stock = vec2(uv.x, uv.y * uHeightScale);
+  float tooth = vnoise(FBM_ROT * stock * 448.0 + vec2(4.7, 1.1));
+  float fibres = vnoise(vec2(stock.x * 388.0, stock.y * 734.0)) - 0.5;
+  float sizing = vnoise(FBM_ROT * stock * 33.0 + uBurnSeed) - 0.5;
+  float relief = ((tooth - 0.5) * 0.16 + fibres * 0.115 + sizing * 0.034);
+  if (gl_FrontFacing) albedo = drawMarker(albedo, uv, tooth);
+  float inkSmooth = 1.0 - smoothstep(0.018, 0.135, albedo.g);
 
   vec3 N = safeNormalize(vNormal, vec3(0.0, 0.0, 1.0));
-  vec3 fiberBump = vec3((hC - hX) * 2.4, (hC - hY) * 2.4, 0.0) * (1.0 - inkSmooth * 0.55);
-  N = safeNormalize(N + fiberBump * 0.22, vec3(0.0, 0.0, 1.0));
-
-  // Diagonal warm amber sunlight shaft: upper-right -> lower-left (matching EP photo series)
+  if (!gl_FrontFacing) N = -N;
   float rawAngle = mix(uLightShaftAngle, 0.62, clamp(uCoverAlignBlend, 0.0, 1.0));
-  float sunRad = abs(rawAngle);
-  if (sunRad < 0.25) sunRad = 0.62;
+  float sunRad = max(abs(rawAngle) * 0.73, 0.29);
   vec2 beamAxis = vec2(cos(sunRad), sin(sunRad));
   vec2 beamPerp = vec2(-beamAxis.y, beamAxis.x);
+  float foliage = fbm4(stock * 4.5 + vec2(sin(uTime * 0.17) * 0.12, uTime * 0.011)) - 0.46;
+  float perpDist = dot(uv - vec2(0.497, 0.56), beamPerp) + foliage * 0.082;
+  float width = 0.355 + 0.028 * uTwinFlameWarmth;
+  float shaftMask = 1.0 - smoothstep(0.092, width, abs(perpDist));
+  float penumbra = 1.0 - smoothstep(0.31, 0.61, abs(perpDist));
+  float spill = exp(-80.0 * (perpDist - 0.49) * (perpDist - 0.49));
+  float pane = smoothstep(0.19, 0.31, abs(perpDist)) * (1.0 - smoothstep(0.29, 0.36, abs(perpDist)));
+  float sunShaft = shaftMask * (0.98 + 0.14 * foliage - pane * 0.18) + 0.12 * spill;
 
-  // Anchor beam through center-right -> lower-left diagonal
-  vec2 beamOrigin = mix(vec2(0.54, 0.56), vec2(0.50, 0.54), clamp(uCoverAlignBlend, 0.0, 1.0));
-  float perpDist = dot(uv - beamOrigin, beamPerp);
-  float alongDist = dot(uv - beamOrigin, beamAxis);
+  // Diffuse light from the open room keeps the whole block of handwriting
+  // readable. Only clear stock near the margins falls into deep teal shadow.
+  float radius = length((uv - vec2(0.52, 0.54)) * vec2(1.10, 1.22));
+  float bounce = 1.0 - smoothstep(0.34, 0.72, radius);
+  float window = mix(0.74, 1.0, uLightShaftWarmth);
+  float cooler = clamp(uAmbientCoolness * 1.5, 0.0, 1.0);
+  vec3 ambient = mix(vec3(0.061, 0.097, 0.115), vec3(0.047, 0.092, 0.136), cooler);
+  ambient += vec3(0.225, 0.203, 0.178) * (0.96 * bounce + penumbra * 0.45);
+  vec3 direct = mix(vec3(0.83, 0.81, 0.78), vec3(1.08, 0.81, 0.54), uLightShaftWarmth);
+  direct *= window * (1.0 + uAudioEnergy * 0.08);
+  vec3 L = normalize(vec3(0.66, 0.55, 0.62));
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  float ndl = max(0.0, dot(N, L));
+  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 28.0) * 0.068;
+  float gutter = smoothstep(0.0, 0.08, uv.x);
+  float ao = (0.2 + 0.8 * gutter) * mix(0.62, 1.0, smoothstep(0.01, 0.065, edge));
+  float lowSun = smoothstep(0.11, 0.61, uv.x + uv.y * 0.5);
+  float twin = uTwinFlameWarmth * (exp(-52.0 * dot(uv - 0.37, uv - 0.37)) + exp(-49.0 * dot(uv - 0.64, uv - 0.64)));
+  vec3 irradiance = ambient * (0.8 + 0.3 * ndl);
+  irradiance += direct * (sunShaft + 0.35 * twin) * (0.42 + 0.95 * ndl) * (0.64 + 0.36 * lowSun);
+  vec3 col = albedo * irradiance * ao * (1.0 + relief);
+  // Ink skips over the raised fibre tips. Keep its deepest strokes blue-black.
+  col += vec3(0.006, 0.008, 0.011) * inkSmooth * smoothstep(0.32, 0.94, tooth);
+  col += spec * vec3(0.9, 0.75, 0.52) * sunShaft * (1.0 - inkSmooth * 0.83);
+  float bevel = 1.0 - smoothstep(0.0004, 0.0034, edge);
+  col += vec3(1.0, 0.73, 0.34) * bevel * (0.21 + 0.56 * tooth) * smoothstep(0.72, 1.6, uv.x + uv.y);
 
-  // Softly dappled window-glass/foliage modulation across the sunlight band (living when uTime > 0)
-  float foliageSway = uTime * 0.055;
-  float dapple = fbm4(uv * 6.5 + vec2(1.9 + foliageSway, 4.3 - foliageSway * 0.65)) * 0.14 - 0.07;
-  float dappleBreath = 1.0 + sin(uTime * 0.34 + uv.x * 3.1 - uv.y * 2.4) * 0.025 * step(0.001, uTime);
-  float beamWidth = 0.30 + 0.05 * clamp(uTwinFlameWarmth, 0.0, 1.0);
-  float shaftMask = 1.0 - smoothstep(beamWidth * 0.42, beamWidth * 1.18, abs(perpDist + dapple));
-  float alongFalloff = smoothstep(-0.72, 0.45, alongDist) * (0.84 + 0.16 * smoothstep(0.1, 0.85, uv.x));
-  float sunShaft = clamp(shaftMask * (0.58 + 0.42 * alongFalloff) * dappleBreath, 0.0, 1.0);
-
-  // Twin-flame dual warm reflections approaching gently during twin-flame lines
-  float twinReflect = 0.0;
-  if (uTwinFlameWarmth > 0.005) {
-    float r1 = exp(-pow(length((uv - vec2(0.68, 0.64)) * vec2(1.0, 1.35)) * 3.1, 2.0));
-    float r2 = exp(-pow(length((uv - vec2(0.42, 0.34)) * vec2(1.0, 1.35)) * 3.4, 2.0));
-    twinReflect = (r1 * 0.65 + r2 * 0.55) * uTwinFlameWarmth;
-  }
-
-  // Deep midnight petrol-teal shadow ambient vs warm amber shaft
-  vec3 coolPetrol = vec3(0.11, 0.20, 0.23);
-  vec3 warmShadow = vec3(0.17, 0.22, 0.21);
-  vec3 ambientCol = mix(warmShadow, coolPetrol, clamp(0.62 + uAmbientCoolness * 0.38, 0.0, 1.0));
-
-  vec3 amberBeam = mix(vec3(1.18, 0.90, 0.58), vec3(1.36, 0.99, 0.60), clamp(uLightShaftWarmth, 0.0, 1.0));
-  // Gentle audio modulation strictly zero in silence
-  amberBeam *= (1.0 + clamp(uAudioEnergy, 0.0, 1.0) * 0.065);
-
-  // Directional Lambert + subtle grazing specular on cotton & ink (sun upper-right)
-  vec3 lightDir3 = safeNormalize(vec3(beamAxis.x * 0.68 + 0.22, beamAxis.y * 0.62 + 0.20, 0.62), vec3(0.5, 0.4, 0.7));
-  float ndl = max(dot(N, lightDir3), 0.0);
-  vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
-  vec3 H = safeNormalize(lightDir3 + V, vec3(0.0, 0.0, 1.0));
-  float specPow = mix(18.0, 42.0, inkSmooth);
-  float spec = pow(max(dot(N, H), 0.0), specPow) * mix(0.04, 0.14, inkSmooth) * sunShaft;
-
-  // Left-gutter contact occlusion shadow grounding the stitched binding seam
-  float gutterAO = smoothstep(0.0, 0.14, uv.x);
-  gutterAO = mix(0.28, 1.0, gutterAO * gutterAO * (3.0 - 2.0 * gutterAO));
-
-  // Corner vignette framing deep midnight petrol-teal shadows in outer corners
-  float ulDark = smoothstep(0.52, 0.0, uv.x) * smoothstep(0.45, 1.0, uv.y) * 0.42;
-  float blDark = smoothstep(0.48, 0.0, uv.x) * smoothstep(0.52, 0.0, uv.y) * 0.34;
-  float brDark = smoothstep(0.55, 1.0, uv.x) * smoothstep(0.48, 0.0, uv.y) * 0.28 * (1.0 - smoothstep(-0.08, 0.0, d));
-  float cornerShadow = clamp(1.0 - ulDark - blDark - brDark, 0.35, 1.0);
-
-  // Subtle cream rim backlight along top & upper-right deckled edge (iconic in all 3 photos!)
-  float topRimBand = smoothstep(0.968, 0.996, uv.y) * smoothstep(0.28, 0.92, uv.x);
-  vec2 trC = max((uv - vec2(0.50, 0.46)) / vec2(0.50, 0.54), vec2(0.0));
-  float trBand = smoothstep(0.96, 1.015, length(trC)) * step(0.50, uv.x) * step(0.46, uv.y);
-  float rimBacklight = max(topRimBand, trBand) * (0.45 + 0.55 * sunShaft);
-
-  // Combine base illumination
-  vec3 lighting = ambientCol * (0.58 + 0.48 * ndl) * cornerShadow;
-  lighting += amberBeam * (sunShaft * (0.52 + 0.62 * ndl) + twinReflect * 0.55);
-  lighting *= gutterAO;
-
-  vec3 col = albedo * lighting + vec3(1.0, 0.85, 0.62) * spec;
-  // Slightly push sunlit deckled rim into HDR range so bloom kisses the sunlit edge softly
-  float rimHdrBoost = mix(0.52, 0.92, uHdrPipeline);
-  col += vec3(1.0, 0.80, 0.44) * rimBacklight * rimHdrBoost;
-
-  // Outgoing page turn cast shadow sweeping smoothly across the newly seated active sheet
+  // The curled lip leads the shadow, which falls away softly from the paper.
   if (uIncomingTurnShadow > 0.001 && uIncomingTurnShadow < 0.999) {
-    float frontX = mix(1.12, -0.10, uIncomingTurnShadow);
+    float t = uIncomingTurnShadow;
+    float frontX = 1.035 - 1.58 * t + (uv.y - 0.5) * 0.17 * sin(t * 3.14159);
     float distFromFront = uv.x - frontX;
-    float curlShadow = mix(0.30, 1.0, smoothstep(-0.10, 0.28, distFromFront));
-    // Soft shadow lip vanishes gracefully right as the outgoing sheet completes its swing
-    float envFade = 1.0 - smoothstep(0.86, 1.0, uIncomingTurnShadow);
-    col *= mix(1.0, curlShadow, envFade);
+    float contact = 1.0 - smoothstep(0.0, 0.153, abs(distFromFront));
+    float shade = smoothstep(0.08, 0.32, distFromFront);
+    col *= 1.0 - 0.28 * contact - 0.36 * (1.0 - shade);
   }
 
   // Gentle vertical hairline split-screen line (Track 2 subtle cue)
@@ -243,95 +177,57 @@ void main() {
     col = mix(col, vec3(0.04, 0.08, 0.09), splitMask * uSplitLineAlpha * 0.55);
   }
 
-  // Projected 1:1 Green-and-Gold Teeny Turtle Contact Shadow & Emerald-Lime/Gold Refracted Caustics
+  // Shadow and chromatic refraction are anchored to the actual glass footprint.
   if (uTurtleVis > 0.002 && gl_FrontFacing) {
-    vec2 lDir = safeNormalize2(uLightDir, vec2(-0.74, -0.67));
-    vec2 lPerp = vec2(-lDir.y, lDir.x);
-    vec2 rel = uv - uTurtlePos;
-    float along = dot(rel, lDir);
-    float across = dot(rel, lPerp);
-
-    // Lifting the turtle softens/widens its contact shadow and gently diffuses the caustics
-    float lift = clamp(uTurtleLift, 0.0, 1.0);
-    float shadowSpread = mix(1.0, 1.92, lift);
-    float shadowStrength = mix(1.0, 0.34, lift);
-
-    // 1. Tight soft dark contact shadow cradling the carapace + long angled shadow beam
-    vec2 shOffset = rel - lDir * (0.036 + lift * 0.085);
-    float shAlong = dot(shOffset, lDir);
-    float shAcross = dot(shOffset, lPerp);
-    float contactShadow = exp(-pow(shAlong / (0.088 * shadowSpread), 2.0) - pow(shAcross / (0.068 * shadowSpread), 2.0));
-    float castTail = smoothstep(-0.01, 0.045, along) * (1.0 - smoothstep(0.16, 0.42 + lift * 0.08, along))
-                   * exp(-pow(across / ((0.062 + max(along, 0.0) * 0.10) * mix(1.0, 1.45, lift)), 2.0));
-    float shadowAmt = clamp(contactShadow * 0.78 + castTail * 0.68, 0.0, 0.84) * uTurtleVis * shadowStrength;
-    col *= (1.0 - shadowAmt * 0.72);
-
-    // 2. Luminous translucent emerald-lime & warm sunlit gold caustic lace filaments
-    float cMask = smoothstep(0.025, 0.075, along) * (1.0 - smoothstep(0.18, 0.40 + lift * 0.08, along));
-    if (cMask > 0.001) {
-      float taper = (0.044 + along * 0.062) * mix(1.0, 1.55, lift);
-      float insideBand = exp(-pow(across / (taper * 0.92), 2.0));
-
-      float tWave = uTime * 0.18;
-      // Sharp Voronoi-like ridge caustic network (diffuses softly while turtle is lifted)
-      float nA = abs(vnoise(vec2(along * 34.0 - tWave, across * 36.0)) - 0.5) * 2.0;
-      float nB = abs(vnoise(vec2(along * 46.0 + tWave * 0.5, across * 44.0 + 3.7)) - 0.5) * 2.0;
-      float sharpnessA = mix(4.6, 2.0, lift);
-      float sharpnessB = mix(5.2, 2.3, lift);
-      float ridgeA = pow(clamp(1.0 - nA, 0.0, 1.0), sharpnessA);
-      float ridgeB = pow(clamp(1.0 - nB, 0.0, 1.0), sharpnessB);
-      float lace = clamp(ridgeA * 1.15 + ridgeB * 0.95, 0.0, 1.4) * mix(1.0, 0.52, lift);
-
-      // Subtle warm golden side-edge focusing rays along the shadow borders
-      float rayWidth = mix(0.011, 0.024, lift);
-      float rayL = exp(-pow((across - taper * 0.95) / rayWidth, 2.0)) * (0.45 + 0.55 * ridgeA);
-      float rayR = exp(-pow((across + taper * 0.95) / rayWidth, 2.0)) * (0.45 + 0.55 * ridgeB);
-      float corePool = exp(-pow((along - 0.14) / mix(0.055, 0.095, lift), 2.0)) * exp(-pow(across / mix(0.028, 0.056, lift), 2.0));
-
-      float boost = (0.78 + uTurtleGlow * 0.65 + uTwinFlameWarmth * 0.35 + sunShaft * 0.30) * mix(1.0, 0.45, lift);
-      vec3 emeraldLace = vec3(0.14, 0.96, 0.22) * insideBand * (lace * 0.88 + corePool * 0.58);
-      vec3 goldLace = vec3(1.0, 0.78, 0.24) * (rayL * 0.88 + rayR * 0.78 + insideBand * ridgeB * 0.30);
-      col += (emeraldLace + goldLace) * cMask * uTurtleVis * boost * 0.88;
+    vec2 axis = safeNormalize2(uLightDir, vec2(-0.77, -0.64));
+    vec2 rel = (uv - uTurtlePos) * vec2(1.0, uHeightScale) / min(1.0, uHeightScale + 0.15);
+    float along = dot(rel, axis);
+    float across = dot(rel, vec2(-axis.y, axis.x));
+    float lift = uTurtleLift;
+    vec2 base = vec2(along - 0.014, across) / vec2(0.077, 0.039);
+    float contact = exp(-dot(base,base) * 1.4) * (1.0 - lift);
+    vec2 castPoint = vec2(along - 0.082 - 0.11 * lift, across) / vec2(0.125, 0.057);
+    float shade = 1.0 - smoothstep(0.31, 1.32, length(castPoint) / (1.0 + lift * 0.65));
+    col *= 1.0 - min(0.89, (contact * 0.84 + shade * (0.69 - lift * 0.42)) * uTurtleVis);
+    if (along > 0.003 && along < 0.285 && abs(across) < 0.1) {
+      float k = smoothstep(0.02, 0.1, along) * (1.0 - smoothstep(0.115, 0.275, along));
+      float light = 0.72 * uTurtleVis * (1.0 - lift) * (0.76 + uTurtleGlow * 0.36);
+      float wobble = (tooth - 0.5) * 0.0018 + sin(along * 89.0) * 0.002;
+      // Two converging glints from the curved shell and a small bright focus
+      // from the head. Fixed to the casting, so there is no moving grid.
+      float rayA = abs(across + 0.038 - along * 0.164 + wobble);
+      float rayB = abs(across - 0.044 + along * 0.10 - wobble);
+      float caustic = 0.46 * exp(-353.0 * rayA) + 0.64 * exp(-469.0 * rayB);
+      vec2 lens = vec2(along - 0.122, across + 0.012) / vec2(0.065, 0.024);
+      vec2 ring = vec2(along - 0.12, across + 0.008) / vec2(0.034, 0.016);
+      float cusp = exp(-11.0 * abs(length(ring) - 0.92));
+      vec3 pool = vec3(0.034, 0.31, 0.163) * exp(-dot(lens, lens)) * (1.04 + fibres);
+      vec3 focal = vec3(0.49, 0.84, 0.31) * cusp * smoothstep(0.083, 0.17, along);
+      col += (pool + focal + vec3(0.85, 0.61, 0.185) * caustic) * k * light;
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 6-Stage Deterministic Slow Burn
-  // -------------------------------------------------------------------------
-  if (d > -0.145) {
-    float craq = vnoise(uv * 118.0 + vec2(uBurnSeed * 4.9, -uBurnSeed * 2.1));
-    float emberNoise = vnoise(uv * 68.0 + vec2(uBurnSeed * 7.3, uTime * 0.85));
-
-    // Stage 1: Warming ochre toasted tint [-0.14, -0.048]
-    float ochreW = smoothstep(-0.14, -0.048, d);
-    col = mix(col, col * vec3(1.10, 0.74, 0.38) * 0.72, ochreW * 0.85);
-
-    // Stage 2: Singed umber chestnut char edge [-0.048, -0.014]
-    float umberW = smoothstep(-0.050, -0.013, d);
-    vec3 umberCol = vec3(0.24, 0.088, 0.024) * (0.68 + 0.45 * craq);
-    col = mix(col, umberCol, umberW * 0.96);
-
-    // Stage 3: Deep velvety matte cracked charcoal (~#0c0806) [-0.014, 0.006]
-    float charW = smoothstep(-0.015, -0.002, d);
-    vec3 charCol = vec3(0.012, 0.008, 0.006) * (0.55 + 0.65 * step(0.32, craq));
-    col = mix(col, charCol, charW);
-
-    // Stage 4: Narrow incandescent orange-gold HDR ember seam [-0.006, 0.009]
-    // Pushed cleanly above 1.0 in linear HDR so selective bloom wraps embers in silky cinema glow
-    if (uEmberIntensity > 0.001) {
-      float seamCore = smoothstep(-0.007, 0.002, d) * (1.0 - smoothstep(0.005, 0.011, d));
-      float seamGlow = smoothstep(-0.018, 0.002, d) * (1.0 - smoothstep(0.006, 0.015, d));
-      float uneven = smoothstep(0.18, 0.84, emberNoise);
-      float flicker = 0.86 + 0.14 * sin(uTime * 5.2 + uv.x * 28.0 + uBurnSeed * 6.0);
-      vec3 glowCol = vec3(1.6, 0.30, 0.02) * seamGlow * (0.30 + 0.70 * uneven);
-      vec3 coreCol = mix(vec3(3.4, 0.85, 0.08), vec3(4.2, 1.85, 0.32), smoothstep(0.45, 0.92, uneven)) * seamCore;
-      col += (glowCol + coreCol * (0.45 + 0.55 * uneven)) * flicker * uEmberIntensity;
-    }
-
-    // Stage 5: Subtle thin dark warm ash lip [0.008, 0.015] (never silver-white!)
-    float ashW = smoothstep(0.008, 0.014, d);
-    vec3 ashCol = vec3(0.12, 0.095, 0.082) * (0.75 + 0.35 * craq);
-    col = mix(col, ashCol, ashW * 0.78);
+  // Carbon fractures and burns in islands, leaving ash between ember clusters.
+  // All changes happen at a fixed position on the moving sheet.
+  if (d > -0.112) {
+    float flakes = fbm4(stock * 139.0 + vec2(uBurnSeed, 8.27));
+    float heat = vnoise(stock * 43.0 + vec2(3.5, uTime * 0.59));
+    float fissure = vnoise(stock * 89.0 + uBurnSeed);
+    float charDist = d + (flakes - 0.5) * 0.016;
+    float toast = smoothstep(-0.112, -0.024, charDist);
+    col *= mix(vec3(1.0), vec3(0.71, 0.37, 0.156), toast);
+    vec3 coal = vec3(0.0135, 0.008, 0.006) * (0.36 + 1.7 * flakes);
+    col = mix(col, coal, smoothstep(-0.038, -0.009, charDist));
+    float chalk = smoothstep(0.39, 0.81, fissure) * smoothstep(-0.009, 0.014, d);
+    col += vec3(0.069, 0.048, 0.029) * chalk;
+    float embers = smoothstep(0.34, 0.79, heat * 0.8 + flakes * 0.57 - 0.12);
+    float hot = exp(-255.0 * abs(charDist - 0.005)) * embers;
+    float aura = exp(-56.0 * abs(d - 0.004)) * (0.24 + embers);
+    float spark = smoothstep(0.49, 0.85, tooth) * smoothstep(0.28, 0.83, fissure);
+    vec3 glow = vec3(0.32, 0.041, 0.002) * aura + vec3(3.7, 0.39, 0.024) * hot;
+    glow += vec3(2.9, 1.21, 0.18) * hot * spark * 3.9;
+    col += glow * uEmberIntensity;
+    col *= 1.0 - smoothstep(0.010, 0.015, d) * (0.72 - 0.3 * spark);
   }
 
   // Gentle shading on curled upper page during page-turn sweep

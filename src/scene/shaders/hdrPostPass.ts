@@ -89,14 +89,14 @@ void main() {
 
   // Subtle 35mm darkroom micro-grain (strongest in mids, gentle in deep shadows & highlights)
   float luma = dot(mapped, vec3(0.299, 0.587, 0.114));
-  float grainWeight = mix(0.65, 1.0, 1.0 - abs(luma - 0.35) * 1.4);
+  float grainWeight = smoothstep(0.0, 0.105, luma) * (1.0 - smoothstep(0.48, 0.96, luma));
   float grain = (filmHash(gl_FragCoord.xy + fract(uTime * 17.3) * 113.0) - 0.5) * uGrainAmount;
-  mapped = clamp(mapped + grain * clamp(grainWeight, 0.25, 1.0), 0.0, 1.0);
+  mapped = clamp(mapped + grain * (0.06 + 0.94 * grainWeight), 0.0, 1.0);
 
   // Gentle radial outer vignette framing the walnut desk without darkening lyrics
   vec2 centered = (vUv - 0.5) * vec2(1.06, 1.02);
   float r = length(centered);
-  float vig = 1.0 - smoothstep(0.56, 1.12, r) * 0.22;
+  float vig = 1.0 - smoothstep(0.29, 0.81, r) * 0.34;
   mapped *= vig;
 
   gl_FragColor = vec4(mapped, 1.0);
@@ -240,7 +240,7 @@ export class HdrPostComposer {
 
     const maxSamples = this.renderer.capabilities.maxSamples || 0;
     const wantMsaa =
-      (this.qualityTier === 'ultra' || this.qualityTier === 'high') && maxSamples >= 4;
+      (this.qualityTier === 'ultra' || this.qualityTier === 'high') && maxSamples >= 4 && this.width * this.height < 3_000_000;
 
     // Safely attempt samples: 4 on ultra/high, falling back cleanly to 0 without console errors
     const candidateSamples = wantMsaa ? [4, 0] : [0];

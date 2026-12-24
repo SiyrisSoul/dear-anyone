@@ -1,3 +1,4 @@
+import { formatTime } from './Controls';
 import type { TrackId, TrackMeta, TrackTranscript } from '../types.ts';
 
 export interface TranscriptDrawerCallbacks {
@@ -16,7 +17,7 @@ const USER_SCROLL_COOLDOWN_MS = 3000;
 
 export class TranscriptDrawer {
   private readonly tracks: TrackMeta[];
-  private readonly transcripts: Record<TrackId, TrackTranscript>;
+  private transcripts: Record<TrackId, TrackTranscript>;
   private readonly callbacks: TranscriptDrawerCallbacks;
 
   private readonly dialogEl: HTMLElement;
@@ -32,6 +33,7 @@ export class TranscriptDrawer {
   private lastUserScrollAt = 0;
   private reducedMotion = false;
   private disposed = false;
+  private returnFocus: HTMLElement | null = null;
 
   constructor(container: HTMLElement, options: TranscriptDrawerOptions) {
     this.tracks = options.tracks;
@@ -40,6 +42,7 @@ export class TranscriptDrawer {
 
     this.dialogEl = document.createElement('aside');
     this.dialogEl.className = 'transcript-drawer';
+    this.dialogEl.id = 'journal-transcript';
     this.dialogEl.setAttribute('role', 'dialog');
     this.dialogEl.setAttribute('aria-modal', 'false');
     this.dialogEl.setAttribute('aria-label', 'Transcript');
@@ -55,6 +58,8 @@ export class TranscriptDrawer {
           type="button"
           class="transcript-tab"
           role="tab"
+          id="lyrics-${t.id}"
+          aria-controls="journal-lyrics"
           aria-selected="false"
           data-transcript-track="${t.id}"
         >
@@ -69,7 +74,7 @@ export class TranscriptDrawer {
       <div class="transcript-sheet-edge" aria-hidden="true"></div>
       <header class="transcript-header">
         <div class="transcript-heading-block">
-          <span class="transcript-eyebrow" aria-hidden="true">Archival Letter</span>
+          <span class="transcript-eyebrow" aria-hidden="true">Lyrics · Select a line to seek</span>
           <div class="transcript-tabs" role="tablist" aria-label="Choose song transcript">
             ${tabsHtml}
           </div>
@@ -86,7 +91,7 @@ export class TranscriptDrawer {
           </svg>
         </button>
       </header>
-      <div class="transcript-body" tabindex="0"></div>
+      <div class="transcript-body" id="journal-lyrics" role="tabpanel" tabindex="0"></div>
     `;
 
     this.bodyEl = this.dialogEl.querySelector('.transcript-body') as HTMLElement;
@@ -102,7 +107,8 @@ export class TranscriptDrawer {
 
   private bindEvents(): void {
     this.dialogEl.addEventListener('click', this.handleClick);
-    this.bodyEl.addEventListener('scroll', this.handleUserScroll, { passive: true });
+    this.dialogEl.addEventListener('keydown', this.handleKeyDown);
+    this.bodyEl.addEventListener('pointerdown', this.handleUserScroll, { passive: true });
     this.bodyEl.addEventListener('wheel', this.handleUserScroll, { passive: true });
     this.bodyEl.addEventListener('touchmove', this.handleUserScroll, { passive: true });
   }
@@ -132,6 +138,23 @@ export class TranscriptDrawer {
     }
   };
 
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    const target = event.target as HTMLElement;
+    if (target.closest('.transcript-body')) this.handleUserScroll();
+    if (!target.closest('[role="tab"]')) return;
+    const ids = [...this.tabButtons.keys()];
+    let index = ids.indexOf(this.activeTrackId);
+    if (event.key === 'Home') index = 0;
+    else if (event.key === 'End') index = ids.length - 1;
+    else if (event.key === 'ArrowLeft') index = (index - 1 + ids.length) % ids.length;
+    else if (event.key === 'ArrowRight') index = (index + 1) % ids.length;
+    else return;
+    event.preventDefault();
+    this.tabButtons.get(ids[index])?.focus();
+    this.setDisplayedTrack(ids[index]);
+    this.callbacks.onSelectTrack(ids[index]);
+  };
+
   private readonly handleUserScroll = (): void => {
     this.lastUserScrollAt = Date.now();
   };
@@ -145,8 +168,10 @@ export class TranscriptDrawer {
       const active = id === trackId;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
     });
 
+    this.bodyEl.setAttribute('aria-labelledby', 'lyrics-' + trackId);
     const transcript = this.transcripts[trackId];
     const frag = document.createDocumentFragment();
 
@@ -180,6 +205,7 @@ export class TranscriptDrawer {
         }
         btn.dataset.lineIndex = String(line.lineIndex);
         btn.dataset.lineStart = String(line.start_s);
+        btn.dataset.time = formatTime(line.start_s);
         btn.textContent = line.text;
 
         this.lineButtons.set(line.lineIndex, btn);
@@ -196,6 +222,11 @@ export class TranscriptDrawer {
   public setOpen(open: boolean): void {
     if (this.open === open) return;
     this.open = open;
+    if (open) this.returnFocus = document.activeElement as HTMLElement | null;
+    else if (this.dialogEl.contains(document.activeElement)) {
+      const trigger = this.returnFocus?.closest('button:not([inert] *)') as HTMLElement | null;
+      (trigger || document.querySelector<HTMLElement>('[aria-controls="journal-transcript"]:not([inert] *)'))?.focus({ preventScroll: true });
+    }
 
     this.dialogEl.classList.toggle('is-open', open);
     this.dialogEl.setAttribute('aria-hidden', String(!open));
@@ -219,6 +250,13 @@ export class TranscriptDrawer {
   public setDisplayedTrack(trackId: TrackId): void {
     if (this.activeTrackId === trackId) return;
     this.renderTrack(trackId);
+  }
+
+  public setTranscripts(transcripts: Record<TrackId, TrackTranscript>): void {
+    this.transcripts = transcripts;
+    const scroll = this.bodyEl.scrollTop;
+    this.renderTrack(this.activeTrackId);
+    this.bodyEl.scrollTop = scroll;
   }
 
   public setPlayingTrack(trackId: TrackId): void {
@@ -294,7 +332,7 @@ export class TranscriptDrawer {
     if (!btn) return;
     btn.scrollIntoView({
       block: 'center',
-      behavior: this.reducedMotion ? 'auto' : 'smooth',
+      behavior: force || this.reducedMotion ? 'auto' : 'smooth',
     });
   }
 
@@ -302,7 +340,8 @@ export class TranscriptDrawer {
     if (this.disposed) return;
     this.disposed = true;
     this.dialogEl.removeEventListener('click', this.handleClick);
-    this.bodyEl.removeEventListener('scroll', this.handleUserScroll);
+    this.dialogEl.removeEventListener('keydown', this.handleKeyDown);
+    this.bodyEl.removeEventListener('pointerdown', this.handleUserScroll);
     this.bodyEl.removeEventListener('wheel', this.handleUserScroll);
     this.bodyEl.removeEventListener('touchmove', this.handleUserScroll);
     this.dialogEl.remove();

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { QualityTier } from '../types';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mulberry32 } from '../canvas/PaperGrain';
 
 export const PAGE_WIDTH = 4.0;
 export const PAGE_HEIGHT = 4.0;
@@ -66,321 +68,186 @@ export function getPageSurfacePointAndNormal(
   }
 }
 
-/** Subdivided plane mesh matching desktop (96x96) vs mobile/low (56x56) density. */
-export function createPageGeometry(qualityTier: QualityTier): THREE.PlaneGeometry {
-  const segs =
-    qualityTier === 'ultra' ? 112 : qualityTier === 'high' ? 96 : qualityTier === 'medium' ? 72 : 56;
-  return new THREE.PlaneGeometry(PAGE_WIDTH, PAGE_HEIGHT, segs, segs);
-}
-
-/**
- * Generates a fallback procedural woven petrol-teal linen cloth texture + bump map
- * so the binding looks tactile immediately even before external textures are set.
- */
-export function createProceduralBindingTextures(): {
-  albedo: THREE.CanvasTexture;
-  bump: THREE.CanvasTexture;
-} {
-  const size = 256;
-  const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = size;
-  colorCanvas.height = size;
-  const cCtx = colorCanvas.getContext('2d')!;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
-
-  cCtx.fillStyle = '#0b4855';
-  cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#707070';
-  bCtx.fillRect(0, 0, size, size);
-
-  // Subtle woven linen warp & weft threads
-  const step = 4;
-  for (let y = 0; y < size; y += step) {
-    const shade = (Math.sin(y * 0.7) * 0.5 + 0.5) * 18;
-    cCtx.fillStyle = `rgb(${Math.round(9 + shade * 0.5)}, ${Math.round(64 + shade * 1.1)}, ${Math.round(78 + shade * 1.1)})`;
-    cCtx.fillRect(0, y, size, 2);
-
-    bCtx.fillStyle = `rgb(${Math.round(135 + shade * 2)}, ${Math.round(135 + shade * 2)}, ${Math.round(135 + shade * 2)})`;
-    bCtx.fillRect(0, y, size, 2);
-  }
-  for (let x = 0; x < size; x += step) {
-    const shade = (Math.cos(x * 0.8) * 0.5 + 0.5) * 20;
-    cCtx.fillStyle = `rgba(${Math.round(28 + shade)}, ${Math.round(108 + shade)}, ${Math.round(122 + shade)}, 0.48)`;
-    cCtx.fillRect(x, 0, 2, size);
-
-    bCtx.fillStyle = `rgba(${Math.round(175 + shade)}, ${Math.round(175 + shade)}, ${Math.round(175 + shade)}, 0.55)`;
-    bCtx.fillRect(x, 0, 2, size);
-  }
-
-  // Slight worn gutter darkening along right edge
-  const edgeGrad = cCtx.createLinearGradient(size * 0.72, 0, size, 0);
-  edgeGrad.addColorStop(0, 'rgba(4,24,30,0)');
-  edgeGrad.addColorStop(1, 'rgba(4,24,30,0.72)');
-  cCtx.fillStyle = edgeGrad;
-  cCtx.fillRect(0, 0, size, size);
-
-  const albedo = new THREE.CanvasTexture(colorCanvas);
-  albedo.colorSpace = THREE.SRGBColorSpace;
-  albedo.wrapS = THREE.RepeatWrapping;
-  albedo.wrapT = THREE.RepeatWrapping;
-  albedo.repeat.set(1.2, 4.5);
-
-  const bump = new THREE.CanvasTexture(bumpCanvas);
-  bump.wrapS = THREE.RepeatWrapping;
-  bump.wrapT = THREE.RepeatWrapping;
-  bump.repeat.set(1.2, 4.5);
-
-  return { albedo, bump };
-}
-
 export interface BindingAssembly {
   group: THREE.Group;
-  clothMaterial: THREE.MeshStandardMaterial;
   setTextures: (albedoCanvas: HTMLCanvasElement, bumpCanvas?: HTMLCanvasElement) => void;
   dispose: () => void;
 }
 
-/**
- * Woven petrol-teal cloth left spine cover board, rounded binding lip, and
- * 5 sculpted flax linen kettle-stitch twine knots nestled along the gutter (uv.x ≈ 0).
- */
+/** Wood pulp, hand-bound linen and the exposed saddle stitch at the gutter. */
 export function createBindingAssembly(): BindingAssembly {
   const group = new THREE.Group();
-  group.name = 'journal-binding-assembly';
+  group.name = 'linen-and-flax-binding';
+  const materials: THREE.Material[] = [];
+  const geometries: THREE.BufferGeometry[] = [];
+  const maps: THREE.Texture[] = [];
 
-  const { albedo, bump } = createProceduralBindingTextures();
-  const clothMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#1a6f7f'),
-    map: albedo,
-    bumpMap: bump,
-    bumpScale: 0.032,
-    roughness: 0.88,
-    metalness: 0.04,
+  const linen = new THREE.MeshStandardMaterial({
+    color: 0xecffff, roughness: 0.88, bumpScale: 0.028,
   });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xcd9954, roughness: 0.46, metalness: 0.68 });
+  const flax = new THREE.MeshStandardMaterial({ color: 0xc7a375, roughness: 0.91 });
+  const grooves = new THREE.MeshStandardMaterial({ color: 0x180e0b, roughness: 1 });
+  materials.push(linen, brass, flax, grooves);
 
-  const disposables: Array<{ dispose: () => void }> = [albedo, bump, clothMaterial];
-
-  // Main cloth-wrapped spine board extending left off the gutter hinge
-  const boardGeo = new THREE.BoxGeometry(0.46, PAGE_HEIGHT + 0.16, 0.24, 2, 16, 2);
-  const board = new THREE.Mesh(boardGeo, clothMaterial);
-  board.position.set(-PAGE_WIDTH * 0.5 - 0.19, 0.0, -0.25);
-  board.rotation.y = 0.08;
-  group.add(board);
-  disposables.push(boardGeo);
-
-  // Rounded cloth binding ridge framing the left 6-7% of the composition
-  const lipGeo = new THREE.CylinderGeometry(0.085, 0.092, PAGE_HEIGHT + 0.16, 18, 24);
-  const lip = new THREE.Mesh(lipGeo, clothMaterial);
-  lip.position.set(-PAGE_WIDTH * 0.5 - 0.015, 0.0, -0.175);
-  lip.rotation.z = -0.008;
-  group.add(lip);
-  disposables.push(lipGeo);
-
-  // Dark inner gutter seam strip for contact depth
-  const seamGeo = new THREE.CylinderGeometry(0.032, 0.032, PAGE_HEIGHT + 0.08, 12);
-  const seamMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#04181e'),
-    roughness: 0.96,
-    metalness: 0.0,
-  });
-  const seam = new THREE.Mesh(seamGeo, seamMat);
-  seam.position.set(-PAGE_WIDTH * 0.5 + 0.018, 0.0, -0.215);
-  group.add(seam);
-  disposables.push(seamGeo, seamMat);
-
-  // Exposed flax linen kettle-stitch twine cords & 5 tied knots along gutter
-  const twineMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#c8a675'),
-    roughness: 0.9,
-    metalness: 0.02,
-  });
-  const knotMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#b68f5a'),
-    roughness: 0.92,
-    metalness: 0.02,
-  });
-  disposables.push(twineMat, knotMat);
-
-  // Vertical tension cord curving subtly along the gutter seam
-  const cordPts: THREE.Vector3[] = [];
-  for (let i = 0; i <= 20; i++) {
-    const t = i / 20;
-    const y = (t - 0.5) * (PAGE_HEIGHT - 0.12);
-    const wave = Math.sin(t * 14.0) * 0.012;
-    cordPts.push(new THREE.Vector3(-PAGE_WIDTH * 0.5 + 0.042 + wave, y, -0.18 + Math.cos(t * 9.0) * 0.006));
-  }
-  const cordCurve = new THREE.CatmullRomCurve3(cordPts);
-  const cordGeo = new THREE.TubeGeometry(cordCurve, 44, 0.011, 8, false);
-  const cordMesh = new THREE.Mesh(cordGeo, twineMat);
-  group.add(cordMesh);
-  disposables.push(cordGeo);
-
-  // 5 sculpted kettle-stitch twine knots tucked along the spine seam
-  const knotPositionsV = [0.14, 0.32, 0.50, 0.69, 0.86];
-  const knotGeo = new THREE.TorusKnotGeometry(0.024, 0.009, 28, 8, 2, 3);
-  const tieLoopGeo = new THREE.TorusGeometry(0.030, 0.007, 8, 18);
-  disposables.push(knotGeo, tieLoopGeo);
-
-  knotPositionsV.forEach((v, idx) => {
-    const y = (v - 0.5) * PAGE_HEIGHT;
-    const knot = new THREE.Mesh(knotGeo, knotMat);
-    knot.position.set(-PAGE_WIDTH * 0.5 + 0.038, y, -0.162);
-    knot.rotation.set(0.5 + idx * 0.4, 0.35, 0.2 * (idx % 2 === 0 ? 1 : -1));
-    knot.scale.set(1.0, 1.35, 0.82);
-    group.add(knot);
-
-    const loop = new THREE.Mesh(tieLoopGeo, twineMat);
-    loop.position.set(-PAGE_WIDTH * 0.5 + 0.018, y, -0.165);
-    loop.rotation.set(Math.PI * 0.45, 0.35, idx * 0.22);
-    group.add(loop);
-  });
-
-  // Dynamic textures injected from PaperTextures.ts once ready
-  let customAlbedo: THREE.CanvasTexture | null = null;
-  let customBump: THREE.CanvasTexture | null = null;
-
-  return {
-    group,
-    clothMaterial,
-    setTextures(albedoCanvas: HTMLCanvasElement, bumpCanvas?: HTMLCanvasElement) {
-      if (customAlbedo) customAlbedo.dispose();
-      customAlbedo = new THREE.CanvasTexture(albedoCanvas);
-      customAlbedo.colorSpace = THREE.SRGBColorSpace;
-      customAlbedo.wrapS = THREE.RepeatWrapping;
-      customAlbedo.wrapT = THREE.RepeatWrapping;
-      clothMaterial.map = customAlbedo;
-
-      if (bumpCanvas) {
-        if (customBump) customBump.dispose();
-        customBump = new THREE.CanvasTexture(bumpCanvas);
-        customBump.wrapS = THREE.RepeatWrapping;
-        customBump.wrapT = THREE.RepeatWrapping;
-        clothMaterial.bumpMap = customBump;
-      }
-      clothMaterial.needsUpdate = true;
-    },
-    dispose() {
-      if (customAlbedo) customAlbedo.dispose();
-      if (customBump) customBump.dispose();
-      for (const item of disposables) {
-        item.dispose();
-      }
-    },
-  };
-}
-
-/**
- * 8 thin stepped deckled cream sheet rims visible along the right, top, and bottom
- * perimeter underneath the active sheet, giving physical book thickness.
- */
-export function createPageStackGroup(): { group: THREE.Group; dispose: () => void } {
-  const group = new THREE.Group();
-  group.name = 'journal-page-stack';
-
-  const sheetCount = 8;
-  const disposables: Array<{ dispose: () => void }> = [];
-
-  for (let i = 0; i < sheetCount; i++) {
-    const t = i / (sheetCount - 1);
-    const shade = 0.42 - t * 0.18;
-    const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(shade * 0.92, shade * 0.78, shade * 0.56),
-      roughness: 0.95,
-      metalness: 0.0,
-    });
-    const w = PAGE_WIDTH - 0.08 - 0.018 * i;
-    const h = PAGE_HEIGHT - 0.06 - 0.012 * i;
-    const geo = new THREE.PlaneGeometry(w, h, 32, 24);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const uv = geo.attributes.uv as THREE.BufferAttribute;
-
-    for (let k = 0; k < pos.count; k++) {
-      let u = uv.getX(k);
-      let v = uv.getY(k);
-      // Clamp top-right corner cleanly onto the exact circular arc used by the page shaders
-      if (u > 0.50 && v > 0.46) {
-        const dx = (u - 0.50) / 0.50;
-        const dy = (v - 0.46) / 0.54;
-        const r = Math.sqrt(dx * dx + dy * dy);
-        const maxR = 0.97 + i * 0.003;
-        if (r > maxR) {
-          const s = maxR / r;
-          u = 0.50 + dx * s * 0.50;
-          v = 0.46 + dy * s * 0.54;
-        }
-      }
-      const x = (u - 0.5) * w - 0.02 + i * 0.004;
-      const y = (v - 0.5) * h - 0.01 - i * 0.002;
-      // Strictly BELOW the under-sheet (which sits down to -0.095 at uv.x=1.0)
-      const z = pageSurfaceHeight(u, v) - 0.125 - i * 0.022;
-      pos.setXYZ(k, x, y, z);
-    }
-    geo.computeVertexNormals();
-
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0) => {
     const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
     group.add(mesh);
-    disposables.push(geo, mat);
-  }
+    geometries.push(geo);
+    return mesh;
+  };
 
+  // A rounded cloth board sits flush with the desk and projects beyond the
+  // paper on all sides. Scale the UVs in world space to keep the weave square.
+  const board = new RoundedBoxGeometry(4.37, 4.16, 0.122, 3, 0.058);
+  const spine = new RoundedBoxGeometry(0.33, 4.16, 0.46, 4, 0.102);
+  function fabric(geo: THREE.BufferGeometry, width: number, height: number) {
+    const uv = geo.getAttribute('uv');
+    for (let i = 0; i < uv.count; ++i) {
+      uv.setXY(i, uv.getX(i) * width * 0.91, uv.getY(i) * height * 0.91);
+    }
+  }
+  fabric(board, 4.37, 4.16);
+  fabric(spine, 0.33, 4.16);
+  add(board, linen, -0.103, 0, -0.506);
+  add(spine, linen, -2.118, 0, -0.324);
+  const joint = new THREE.CylinderGeometry(0.034, 0.035, 4.09, 18);
+  fabric(joint, 0.22, 4.09);
+  add(joint, linen, -1.975, 0, -0.125);
+
+  // Narrow foil rules are inset into the cloth, interrupted by wear.
+  const rules: THREE.BufferGeometry[] = [];
+  const rng = mulberry32(9811);
+  for (const x of [-2.189, -2.169]) {
+    let y = -1.939;
+    while (y < 1.938) {
+      const length = Math.min(1.94 - y, 0.14 + 0.74 * rng());
+      rules.push(new THREE.BoxGeometry(0.004 + 0.003 * rng(), length, 0.004)
+        .translate(x, y + length * 0.5, -0.094));
+      y += length + 0.008 * rng();
+    }
+  }
+  for (const y of [-1.82, -1.79, 1.79, 1.82]) {
+    rules.push(new THREE.BoxGeometry(0.139, 0.009, 0.004).translate(-2.112, y, -0.093));
+  }
+  add(mergeGeometries(rules), brass);
+
+  const threads: THREE.BufferGeometry[] = [];
+  const holes: THREE.BufferGeometry[] = [];
+  const cord = (points: number[][], radius: number) => {
+    const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+    threads.push(new THREE.TubeGeometry(curve, Math.max(12, points.length * 3), radius, 6, false));
+  };
+  // The loop crosses a pair of punched holes. Some strands separate near
+  // the tension point and catch a little of the key light.
+  const stations = [-1.78, -1.13, -0.41, 0.33, 1.04, 1.77];
+  stations.forEach((y, i) => {
+    if (i > 0) {
+      const last = stations[i - 1];
+      cord([
+        [-1.96, last, -0.092], [-1.943, last + 0.12, -0.103],
+        [-1.945 + rng() * 0.018, (last + y) / 2, -0.116],
+        [-1.953, y - 0.075, -0.099], [-1.96, y, -0.092],
+      ], 0.009);
+    }
+    const x = -1.855 + rng() * 0.014;
+    for (const s of [-1, 1]) {
+      const dy = y + s * 0.047;
+      holes.push(new THREE.SphereGeometry(0.024, 10, 6)
+        .scale(1, 0.88, 0.51).translate(x, dy, pageSurfaceHeight((x + 2) / 4, dy / 4 + 0.5)));
+      cord([
+        [x, dy, -0.17], [x - 0.011, dy, -0.111],
+        [-1.91, y + s * 0.026, -0.087],
+        [-1.964, y + s * 0.011, -0.077],
+        [-2.014, dy, -0.098], [-2.037, dy, -0.128],
+      ], 0.0095);
+    }
+    threads.push(new THREE.TorusKnotGeometry(0.0135, 0.0064, 32, 6)
+      .rotateZ(rng() * 2.3).translate(-1.961, y, -0.076));
+    for (let j = 0; j < 3; j++) {
+      const s = j === 0 ? -1 : 1;
+      cord([[-1.957, y, -0.07], [-1.928, y + 0.047 * s, -0.064],
+        [-1.91 - 0.029 * rng(), y + s * (0.047 + rng() * 0.084), -0.094]], 0.0022);
+    }
+  });
+  add(mergeGeometries(threads), flax);
+  add(mergeGeometries(holes), grooves);
+  [...threads, ...holes, ...rules].forEach(g => g.dispose());
+
+  const texture = (c: HTMLCanvasElement, color = false) => {
+    const map = new THREE.CanvasTexture(c);
+    if (color) map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = 4;
+    maps.push(map);
+    return map;
+  };
   return {
     group,
-    dispose() {
-      for (const item of disposables) item.dispose();
+    setTextures(color, bump) {
+      maps.splice(0).forEach(m => m.dispose());
+      linen.map = texture(color, true);
+      linen.bumpMap = bump ? texture(bump) : null;
+      linen.needsUpdate = true;
     },
+    dispose() { [...geometries, ...materials, ...maps].forEach(item => item.dispose()); },
   };
 }
 
 /**
- * Deep matte petrol-slate desk surface beneath the journal (#071418) catching the
- * soft rim light beyond the curved top-right paper edge.
+ * A continuous fore-edge, built from signatures of irregular thickness.
+ * Only the outside strip is drawn, avoiding a stack of full-screen quads.
  */
-export function createDeskPlane(): { mesh: THREE.Mesh; dispose: () => void } {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#09181d';
-  ctx.fillRect(0, 0, size, size);
-
-  // Subtle matte slate grain
-  for (let i = 0; i < 420; i++) {
-    const x = (Math.sin(i * 41.3) * 0.5 + 0.5) * size;
-    const y = (Math.cos(i * 73.1) * 0.5 + 0.5) * size;
-    const w = 18 + (i % 7) * 9;
-    const alpha = 0.02 + (i % 5) * 0.008;
-    ctx.fillStyle = i % 2 === 0 ? `rgba(28, 60, 68, ${alpha})` : `rgba(3, 10, 13, ${alpha})`;
-    ctx.fillRect(x, y, w, 2);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 6);
-
-  const geo = new THREE.PlaneGeometry(18, 16);
-  const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#132c33'),
-    map: tex,
-    roughness: 0.92,
-    metalness: 0.05,
-  });
-
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'journal-desk-plane';
-  mesh.position.set(0.4, 0.0, -0.58);
-
-  return {
-    mesh,
-    dispose() {
-      tex.dispose();
-      geo.dispose();
-      mat.dispose();
-    },
+export function createPageStackGroup() {
+  const group = new THREE.Group();
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const rng = mulberry32(4481);
+  const sheets = 25;
+  const points = 200;
+  const stride = points + 1;
+  const width = 2.012;
+  const height = 2.003;
+  const radius = 0.173;
+  const edge = (index: number) => {
+    const step = index * 4 / points;
+    const side = Math.floor(step) % 4;
+    const t = step % 1;
+    const angle = (side - 1 + Math.min(1, t * 8)) * Math.PI / 2;
+    const arc = Math.max(0, (t - 0.125) / 0.875);
+    const x = [1, 1 - 2 * arc, -1, -1 + 2 * arc][side] * (width - radius) + radius * Math.cos(angle);
+    const y = [-1 + 2 * arc, 1, 1 - 2 * arc, -1][side] * (height - radius) + radius * Math.sin(angle);
+    return { x, y };
   };
+  for (let i = 0; i <= sheets; i++) {
+    const t = i / sheets;
+    const tooth = (rng() - 0.4) * 0.021 + Math.sin(t * Math.PI) * 0.008;
+    const brightness = (0.6 + 0.34 * rng()) * (0.4 + 0.6 * t);
+    for (let j = 0; j <= points; ++j) {
+      const { x, y } = edge(j);
+      const u = x / 4 + 0.5, v = y / 4 + 0.5;
+      const wobble = (Math.sin(0.53 * j + 0.65 * i) + Math.cos(0.33 * j + i)) * 0.004;
+      const z = THREE.MathUtils.lerp(-0.448, pageSurfaceHeight(u, v) - 0.08, t);
+      const outward = (tooth + wobble + (1 - t) * 0.044) * 0.5;
+      const k = positions.length / 3;
+      positions.push(x + x * outward, y + y * outward, z);
+      const light = (brightness + wobble * 5) * (0.46 + 0.54 * u) * (0.55 + v * 0.55);
+      colors.push(0.50 * light, 0.327 * light, 0.151 * light);
+      if (i && j) indices.push(k, k - stride, k - 1, k - 1, k - stride, k - 1 - stride);
+    }
+  }
+  // Close the narrow gap under the deckled top leaf.
+  const center = positions.length / 3;
+  positions.push(0, 0, -0.24);
+  colors.push(0.22, 0.125, 0.051);
+  for (let j = 0; j < points; j++) indices.push(center, sheets * stride + j, sheets * stride + j + 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  group.add(new THREE.Mesh(geometry, material));
+  return { group, dispose() { geometry.dispose(); material.dispose(); } };
 }

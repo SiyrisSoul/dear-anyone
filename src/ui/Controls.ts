@@ -36,12 +36,13 @@ const ICONS = {
   next: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.5 6v12" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/><path d="M6.5 6.5L14.5 12l-8 5.5V6.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
   volumeHigh: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 9.5H8l4.5-4v13L8 14.5H4.5v-5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M16 9a4.2 4.2 0 0 1 0 6M18.6 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
   volumeMuted: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 9.5H8l4.5-4v13L8 14.5H4.5v-5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
-  transcript: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 7h14M5 12h11M5 17h8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  transcript: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h14v17H5z M8 8h8m-8 4h8m-8 4h5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
+  chevron: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>`,
   calibrate: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 8h10M18 8h2M4 16h4M12 16h8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="16" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="16" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
   fullscreenEnter: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>`,
   fullscreenExit: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4.5V9H4.5M19.5 9H15V4.5M15 19.5V15h4.5M4.5 15H9v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>`,
-  motion: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12 5.5v13" stroke="currentColor" stroke-width="1.2" opacity="0.6"/></svg>`,
-  cover: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="4.5" width="12" height="15" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.2" opacity="0.65"/></svg>`,
+  cover: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 17.5H6.5a2 2 0 0 0 0 4H19m-14.5-2v-15a2 2 0 0 1 2-2H19v15m-2 0v4m-4.5-19v9L10 9l-2.5 2.5v-9" stroke="currentColor" stroke-width="1.45" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
 };
 
 export function formatTime(seconds: number): string {
@@ -56,6 +57,7 @@ export class Controls {
   private readonly tracks: TrackMeta[];
   private readonly callbacks: ControlsCallbacks;
   private readonly volumeControlSupported: boolean;
+  private lastAudibleVolume = 1;
   private readonly fullscreenSupported: boolean;
 
   private mode: AppMode = 'cover';
@@ -70,7 +72,7 @@ export class Controls {
   private reducedMotion = false;
   private isSeeking = false;
   private endedVisible = false;
-  private openPopover: 'track' | 'calibration' | 'volume' | null = null;
+  private openPopover: 'track' | 'calibration' | null = null;
   private idleTimer: number | null = null;
   private noticeTimer: number | null = null;
   private currentLineIndex: number | null = null;
@@ -87,6 +89,7 @@ export class Controls {
   private readonly bootFillEl: HTMLElement;
   private readonly bootStatusEl: HTMLElement;
   private readonly coverEl: HTMLElement;
+  private readonly coverMargin: HTMLElement;
   private readonly openJournalBtn: HTMLButtonElement;
   private readonly barEl: HTMLElement;
   private readonly playPauseBtn: HTMLButtonElement;
@@ -96,9 +99,8 @@ export class Controls {
   private readonly trackPopover: HTMLElement;
   private readonly trackOptionButtons: Map<TrackId, HTMLButtonElement> = new Map();
   private readonly playBothBtn: HTMLButtonElement;
-  private readonly volumeGroup: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
-  private readonly volumePopover: HTMLElement;
+  private readonly settingsMuteBtn: HTMLButtonElement;
   private readonly volumeSlider: HTMLInputElement;
   private readonly transcriptBtn: HTMLButtonElement;
   private readonly calibrateBtn: HTMLButtonElement;
@@ -159,31 +161,34 @@ export class Controls {
     this.coverEl.className = 'cover-overlay';
     this.coverEl.setAttribute('aria-label', 'Dear Anyone');
 
-    const track1 = this.tracks[0];
-    const track2 = this.tracks[1];
+    const trackLink = (track: TrackMeta) => `
+      <button type="button" class="cover-link" data-cover-track="${track.id}" title="Play ${track.title}">
+        <span class="cover-catalog">${track.romanNumeral}<i></i>${formatTime(track.durationSec)}</span>
+        <span class="cover-link-title">${track.title}</span>
+      </button>`;
 
     this.coverEl.innerHTML = `
       <h1 class="sr-only">Dear Anyone</h1>
       <div class="cover-scrim" aria-hidden="true"></div>
+      <div class="cover-imprint">
+        <svg viewBox="0 0 138 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round">
+          <path d="M1 12h44m48 0h44M49 12l2-2 2 2-2 2Zm36 0 2-2 2 2-2 2Z" opacity=".65"/>
+          <path d="M59 5h20v14H59z M59 5l10 8 10-8M59 19l7-8M79 19l-7-8"/>
+        </svg>
+        A journal in two songs
+      </div>
       <div class="cover-margin">
-        <div class="cover-actions">
-          <button type="button" class="cover-link cover-link--left" data-cover-track="track1">
-            <span class="cover-link-num">${track1?.romanNumeral ?? 'I'}.</span>
-            <span class="cover-link-title">${track1?.title ?? 'I Wrote You Here Instead'}</span>
-          </button>
-          <button type="button" class="cover-open-btn" data-action="open-journal">
-            <span class="cover-open-label">Open journal</span>
-          </button>
-          <button type="button" class="cover-link cover-link--right" data-cover-track="track2">
-            <span class="cover-link-num">${track2?.romanNumeral ?? 'II'}.</span>
-            <span class="cover-link-title">${track2?.title ?? 'Tell Me Something Specific'}</span>
-          </button>
-        </div>
-        <div class="cover-sublinks">
-          <button type="button" class="cover-subtle-link" data-action="open-transcript">Transcript</button>
-        </div>
+        <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="Open journal">
+          ${ICONS.play}<span>Open journal</span>
+        </button>
+        ${this.tracks.map(trackLink).join('')}
+        <button type="button" class="cover-subtle-link" data-action="open-transcript" title="Transcript (T)"
+          aria-label="Read lyrics" aria-controls="journal-transcript" aria-expanded="false">
+          ${ICONS.transcript}<span>Read lyrics</span>
+        </button>
       </div>
     `;
+    this.coverMargin = this.coverEl.querySelector('.cover-margin') as HTMLElement;
     this.openJournalBtn = this.coverEl.querySelector('[data-action="open-journal"]') as HTMLButtonElement;
 
     // Quiet loading indicator
@@ -223,10 +228,22 @@ export class Controls {
     this.barEl.setAttribute('aria-label', 'Playback controls');
     this.barEl.setAttribute('aria-hidden', 'true');
     this.barEl.innerHTML = `
-      <div class="controls-left">
-        <button type="button" class="ctrl-btn ctrl-btn--cover" data-action="return-cover" aria-label="Return to cover" title="Return to cover">
-          ${ICONS.cover}
-        </button>
+      <button type="button" class="ctrl-btn ctrl-btn--cover" data-action="return-cover" aria-label="Return to cover" title="Return to cover">
+        ${ICONS.cover}
+      </button>
+      <button type="button" class="ctrl-btn ctrl-track" data-action="toggle-track-popover"
+        aria-label="Select song" aria-expanded="false" aria-controls="song-picker" title="Select song">
+        <span class="ctrl-roman">I</span><span class="ctrl-song-title"></span>${ICONS.chevron}
+      </button>
+      <div class="ctrl-popover ctrl-popover--tracks" id="song-picker" role="group" aria-label="Songs" hidden>
+        ${this.tracks.map((t) => `
+          <button type="button" class="popover-track-item" aria-pressed="false" data-track-select="${t.id}">
+            <span class="popover-track-num">${t.romanNumeral}.</span>
+            <span class="popover-track-title">${t.title}</span>
+            <span class="popover-duration">${formatTime(t.durationSec)}</span>
+          </button>`).join('')}
+      </div>
+      <div class="controls-transport">
         <button type="button" class="ctrl-btn" data-action="prev-track" aria-label="Previous track" title="Previous track">
           ${ICONS.prev}
         </button>
@@ -237,7 +254,6 @@ export class Controls {
           ${ICONS.next}
         </button>
       </div>
-
       <div class="controls-timeline">
         <label class="sr-only" for="journal-seek-slider">Seek playback position</label>
         <input
@@ -253,155 +269,76 @@ export class Controls {
         <span class="time-readout" aria-label="Elapsed and total time">00:00 / 00:00</span>
       </div>
 
-      <div class="controls-right">
-        <div class="ctrl-anchor">
-          <button
-            type="button"
-            class="ctrl-btn ctrl-btn--text"
-            data-action="toggle-track-popover"
-            aria-label="Select song"
-            aria-expanded="false"
-            aria-haspopup="true"
-            title="Select song"
-          >
-            <span class="ctrl-roman">I</span>
-          </button>
-          <div class="ctrl-popover ctrl-popover--tracks" role="menu" aria-label="Songs" hidden>
-            ${this.tracks
-              .map(
-                (t) => `
-              <button type="button" class="popover-track-item" role="menuitemradio" aria-checked="false" data-track-select="${t.id}">
-                <span class="popover-track-num">${t.romanNumeral}.</span>
-                <span class="popover-track-title">${t.title}</span>
-              </button>
-            `
-              )
-              .join('')}
+      <button type="button" class="ctrl-btn ctrl-mute" data-action="toggle-volume" aria-label="Mute" title="Mute (M)">
+        ${ICONS.volumeHigh}
+      </button>
+      <button type="button" class="ctrl-btn ctrl-lyrics" data-action="toggle-transcript" aria-controls="journal-transcript"
+        aria-expanded="false" aria-label="Toggle transcript" title="Lyrics (T)">
+        ${ICONS.transcript}
+      </button>
+      <button type="button" class="ctrl-btn ctrl-settings" data-action="toggle-calibration" aria-controls="journal-settings"
+        aria-expanded="false" aria-label="Playback settings" title="Playback settings">
+        ${ICONS.calibrate}
+      </button>
+      <div class="ctrl-popover ctrl-popover--calibration" id="journal-settings" role="group" aria-label="Playback settings" hidden>
+        <div class="settings-head">Playback
+          <button type="button" data-action="close-settings" class="ctrl-btn" aria-label="Close settings">${ICONS.close}</button>
+        </div>
+        <div class="settings-volume">
+          <button type="button" data-action="settings-mute" class="ctrl-btn" aria-label="Mute">${ICONS.volumeHigh}</button>
+          <input id="journal-volume-slider" type="range" class="volume-slider" min="0" max="1" step="0.02" value="1"
+            aria-label="Volume level" ${this.volumeControlSupported ? '' : 'hidden'} />
+          ${this.volumeControlSupported ? '' : '<span>Use your device volume.</span>'}
+        </div>
+        <button type="button" class="settings-toggle" data-action="toggle-play-both" aria-pressed="false">Play both songs</button>
+        <button type="button" class="settings-toggle" data-action="toggle-motion" aria-pressed="false">Reduced motion</button>
+        <div class="calib-header">
+          <span class="calib-title">Timing offset</span>
+          <button type="button" class="calib-reset" data-action="calib-reset">Reset</button>
+        </div>
+        <div class="calib-row">
+          <div class="calib-label-row">
+            <span>Track shift</span>
+            <span class="calib-value" data-calib="track-val">0 ms</span>
+          </div>
+          <div class="calib-controls">
+            <button type="button" class="calib-step" data-action="track-offset-minus" aria-label="Shift track timing earlier by 50 milliseconds">−50</button>
+            <input type="range" class="calib-slider" data-calib="track-slider" min="-2000" max="2000" step="25" value="0" aria-label="Track timing offset in milliseconds" />
+            <button type="button" class="calib-step" data-action="track-offset-plus" aria-label="Shift track timing later by 50 milliseconds">+50</button>
+          </div>
+        </div>
+        <div class="calib-row" data-calib="phrase-section">
+          <div class="calib-label-row">
+            <span data-calib="phrase-label">Current line</span>
+            <span class="calib-value" data-calib="phrase-val">0 ms</span>
+          </div>
+          <div class="calib-controls">
+            <button type="button" class="calib-step" data-action="phrase-offset-minus" aria-label="Shift current line earlier by 50 milliseconds">−50</button>
+            <input type="range" class="calib-slider" data-calib="phrase-slider" min="-1500" max="1500" step="25" value="0" aria-label="Current line timing offset in milliseconds" />
+            <button type="button" class="calib-step" data-action="phrase-offset-plus" aria-label="Shift current line later by 50 milliseconds">+50</button>
           </div>
         </div>
 
-        <button
-          type="button"
-          class="ctrl-btn ctrl-btn--play-both"
-          data-action="toggle-play-both"
-          aria-pressed="false"
-          aria-label="Play both songs continuously"
-          title="Play both"
-        >
-          <span>Play both</span>
-        </button>
-
-        <div class="ctrl-anchor ctrl-volume-group${this.volumeControlSupported ? '' : ' is-unsupported'}">
-          <button
-            type="button"
-            class="ctrl-btn"
-            data-action="toggle-volume"
-            aria-label="Volume"
-            aria-expanded="false"
-            title="Mute / Volume (M)"
-          >
-            ${ICONS.volumeHigh}
-          </button>
-          <div class="ctrl-popover ctrl-popover--volume" hidden>
-            <label class="sr-only" for="journal-volume-slider">Volume</label>
-            <input
-              id="journal-volume-slider"
-              type="range"
-              class="volume-slider"
-              min="0"
-              max="1"
-              step="0.02"
-              value="1"
-              aria-label="Volume level"
-            />
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="ctrl-btn"
-          data-action="toggle-transcript"
-          aria-expanded="false"
-          aria-label="Toggle transcript"
-          title="Transcript (T)"
-        >
-          ${ICONS.transcript}
-        </button>
-
-        <div class="ctrl-anchor">
-          <button
-            type="button"
-            class="ctrl-btn"
-            data-action="toggle-calibration"
-            aria-expanded="false"
-            aria-haspopup="dialog"
-            aria-label="Timing calibration"
-            title="Timing calibration"
-          >
-            ${ICONS.calibrate}
-          </button>
-          <div class="ctrl-popover ctrl-popover--calibration" role="dialog" aria-label="Timing calibration" hidden>
-            <div class="calib-header">
-              <span class="calib-title">Timing offset</span>
-              <button type="button" class="calib-reset" data-action="calib-reset">Reset</button>
-            </div>
-            <div class="calib-row">
-              <div class="calib-label-row">
-                <span>Track shift</span>
-                <span class="calib-value" data-calib="track-val">0 ms</span>
-              </div>
-              <div class="calib-controls">
-                <button type="button" class="calib-step" data-action="track-offset-minus" aria-label="Shift track timing earlier by 50 milliseconds">−50</button>
-                <input type="range" class="calib-slider" data-calib="track-slider" min="-2000" max="2000" step="25" value="0" aria-label="Track timing offset in milliseconds" />
-                <button type="button" class="calib-step" data-action="track-offset-plus" aria-label="Shift track timing later by 50 milliseconds">+50</button>
-              </div>
-            </div>
-            <div class="calib-row" data-calib="phrase-section">
-              <div class="calib-label-row">
-                <span data-calib="phrase-label">Current line</span>
-                <span class="calib-value" data-calib="phrase-val">0 ms</span>
-              </div>
-              <div class="calib-controls">
-                <button type="button" class="calib-step" data-action="phrase-offset-minus" aria-label="Shift current line earlier by 50 milliseconds">−50</button>
-                <input type="range" class="calib-slider" data-calib="phrase-slider" min="-1500" max="1500" step="25" value="0" aria-label="Current line timing offset in milliseconds" />
-                <button type="button" class="calib-step" data-action="phrase-offset-plus" aria-label="Shift current line later by 50 milliseconds">+50</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="ctrl-btn"
-          data-action="toggle-motion"
-          aria-pressed="false"
-          aria-label="Reduced motion"
-          title="Reduced motion"
-        >
-          ${ICONS.motion}
-        </button>
-
-        <button
-          type="button"
-          class="ctrl-btn${this.fullscreenSupported ? '' : ' is-unsupported'}"
-          data-action="toggle-fullscreen"
-          aria-label="Fullscreen"
-          title="Fullscreen (F)"
-        >
-          ${ICONS.fullscreenEnter}
-        </button>
       </div>
+      <button
+        type="button"
+        class="ctrl-btn${this.fullscreenSupported ? '' : ' is-unsupported'}"
+        data-action="toggle-fullscreen"
+        aria-label="Fullscreen"
+        title="Fullscreen (F)"
+      >
+        ${ICONS.fullscreenEnter}
+      </button>
     `;
-
+    this.barEl.classList.toggle('no-fullscreen', !this.fullscreenSupported);
     this.playPauseBtn = this.barEl.querySelector('[data-action="toggle-play"]') as HTMLButtonElement;
     this.seekInput = this.barEl.querySelector('#journal-seek-slider') as HTMLInputElement;
     this.timeReadout = this.barEl.querySelector('.time-readout') as HTMLElement;
     this.trackPickerBtn = this.barEl.querySelector('[data-action="toggle-track-popover"]') as HTMLButtonElement;
     this.trackPopover = this.barEl.querySelector('.ctrl-popover--tracks') as HTMLElement;
     this.playBothBtn = this.barEl.querySelector('[data-action="toggle-play-both"]') as HTMLButtonElement;
-    this.volumeGroup = this.barEl.querySelector('.ctrl-volume-group') as HTMLElement;
     this.muteBtn = this.barEl.querySelector('[data-action="toggle-volume"]') as HTMLButtonElement;
-    this.volumePopover = this.barEl.querySelector('.ctrl-popover--volume') as HTMLElement;
+    this.settingsMuteBtn = this.barEl.querySelector('[data-action="settings-mute"]') as HTMLButtonElement;
     this.volumeSlider = this.barEl.querySelector('#journal-volume-slider') as HTMLInputElement;
     this.transcriptBtn = this.barEl.querySelector('[data-action="toggle-transcript"]') as HTMLButtonElement;
     this.calibrateBtn = this.barEl.querySelector('[data-action="toggle-calibration"]') as HTMLButtonElement;
@@ -443,19 +380,19 @@ export class Controls {
     this.seekInput.addEventListener('pointerdown', this.handleSeekStart);
     this.seekInput.addEventListener('input', this.handleSeekInput);
     this.seekInput.addEventListener('change', this.handleSeekCommit);
+    this.seekInput.addEventListener('pointercancel', this.handleSeekEnd);
+    this.seekInput.addEventListener('lostpointercapture', this.handleSeekEnd);
+    this.seekInput.addEventListener('blur', this.handleSeekEnd);
 
     this.volumeSlider.addEventListener('input', this.handleVolumeInput);
     this.trackOffsetSlider.addEventListener('input', this.handleTrackOffsetSlider);
     this.phraseOffsetSlider.addEventListener('input', this.handlePhraseOffsetSlider);
 
-    this.volumeGroup.addEventListener('pointerenter', this.handleVolumeHoverEnter);
-    this.volumeGroup.addEventListener('pointerleave', this.handleVolumeHoverLeave);
-
     document.addEventListener('keydown', this.handleKeyDown);
-    document.addEventListener('pointerdown', this.handleDocumentPointerDown);
+    document.addEventListener('pointerdown', this.dismissOutside);
     document.addEventListener('pointermove', this.handleUserActivity, { passive: true });
     document.addEventListener('touchstart', this.handleUserActivity, { passive: true });
-    document.addEventListener('focusin', this.handleUserActivity);
+    document.addEventListener('focusin', this.handleFocus);
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
   }
 
@@ -477,10 +414,11 @@ export class Controls {
     const target = (event.target as HTMLElement | null)?.closest('button');
     if (!target) return;
     this.wakeControls();
+    if (!target.closest('.ctrl-popover, .ctrl-settings, .ctrl-track')) this.closePopovers();
 
     const trackSelect = target.dataset.trackSelect as TrackId | undefined;
     if (trackSelect) {
-      this.closePopovers();
+      this.closePopovers(true);
       this.callbacks.onSelectTrack(trackSelect, { autoPlay: true, openJournal: true });
       return;
     }
@@ -506,11 +444,11 @@ export class Controls {
         this.callbacks.onTogglePlayBoth();
         break;
       case 'toggle-volume':
-        if (window.matchMedia('(hover: none)').matches) {
-          this.togglePopover('volume');
-        } else {
-          this.callbacks.onToggleMute();
-        }
+      case 'settings-mute':
+        this.toggleMute();
+        break;
+      case 'close-settings':
+        this.closePopovers(true);
         break;
       case 'toggle-transcript':
         this.closePopovers();
@@ -564,6 +502,10 @@ export class Controls {
     this.wakeControls();
   };
 
+  private readonly handleSeekEnd = (): void => {
+    this.isSeeking = false;
+  };
+
   private readonly handleSeekInput = (): void => {
     this.isSeeking = true;
     const val = Number(this.seekInput.value);
@@ -572,10 +514,7 @@ export class Controls {
   };
 
   private readonly handleSeekCommit = (): void => {
-    const val = Number(this.seekInput.value);
     this.isSeeking = false;
-    this.updateSeekVisuals(val, this.duration);
-    this.callbacks.onSeek(val);
     this.wakeControls();
   };
 
@@ -592,23 +531,23 @@ export class Controls {
     this.emitPhraseOffset(Number(this.phraseOffsetSlider.value));
   };
 
-  private readonly handleVolumeHoverEnter = (): void => {
-    if (!this.volumeControlSupported || window.matchMedia('(hover: none)').matches) return;
-    this.volumePopover.hidden = false;
-  };
-
-  private readonly handleVolumeHoverLeave = (): void => {
-    if (this.openPopover === 'volume') return;
-    this.volumePopover.hidden = true;
-  };
-
-  private readonly handleDocumentPointerDown = (event: PointerEvent): void => {
-    if (!this.openPopover) return;
-    const target = event.target as Node | null;
-    if (target && this.barEl.contains(target)) {
-      const anchor = (target as HTMLElement).closest('.ctrl-anchor');
-      if (anchor) return;
+  private toggleMute(): void {
+    if (this.volume <= 0 && this.volumeControlSupported) {
+      this.callbacks.onVolumeChange(this.lastAudibleVolume);
+    } else {
+      this.callbacks.onToggleMute();
     }
+  }
+
+  private readonly handleFocus = (event: FocusEvent): void => {
+    this.dismissOutside(event);
+    this.wakeControls();
+  };
+
+  private readonly dismissOutside = (event: PointerEvent | FocusEvent): void => {
+    if (!this.openPopover) return;
+    const target = event.target as Element | null;
+    if (target?.closest('.ctrl-popover, .ctrl-track, .ctrl-settings')) return;
     this.closePopovers();
   };
 
@@ -623,13 +562,18 @@ export class Controls {
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!this.bootDone || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
-    if (target) {
+    if (target === this.seekInput && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      this.callbacks.onSeekRelative(event.key === 'ArrowLeft' ? -5 : 5);
+      return;
+    }
+    if (target && !(target === this.seekInput && /^[ ktmljfr]$/i.test(event.key))) {
       const tag = target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
         if (event.key === 'Escape' && this.openPopover) {
-          this.closePopovers();
+          this.closePopovers(true);
         }
         return;
       }
@@ -641,7 +585,7 @@ export class Controls {
     if (key === 'Escape') {
       if (this.openPopover) {
         event.preventDefault();
-        this.closePopovers();
+        this.closePopovers(true);
         return;
       }
       if (this.transcriptOpen) {
@@ -674,7 +618,7 @@ export class Controls {
     if (lower === 'm') {
       event.preventDefault();
       this.wakeControls();
-      this.callbacks.onToggleMute();
+      this.toggleMute();
       return;
     }
 
@@ -709,7 +653,7 @@ export class Controls {
     }
   };
 
-  private togglePopover(which: 'track' | 'calibration' | 'volume'): void {
+  private togglePopover(which: 'track' | 'calibration'): void {
     const next = this.openPopover === which ? null : which;
     this.openPopover = next;
 
@@ -719,21 +663,21 @@ export class Controls {
     this.calibrationPopover.hidden = next !== 'calibration';
     this.calibrateBtn.setAttribute('aria-expanded', String(next === 'calibration'));
 
-    this.volumePopover.hidden = next !== 'volume';
-    this.muteBtn.setAttribute('aria-expanded', String(next === 'volume'));
-
+    if (next === 'calibration') this.calibrationPopover.scrollTop = 0;
     this.wakeControls();
   }
 
-  private closePopovers(): void {
+  private closePopovers(refocus = false): void {
     if (!this.openPopover) return;
+    if (refocus) {
+      const trigger = this.openPopover === 'track' ? this.trackPickerBtn : this.calibrateBtn;
+      trigger.focus({ preventScroll: true });
+    }
     this.openPopover = null;
     this.trackPopover.hidden = true;
     this.trackPickerBtn.setAttribute('aria-expanded', 'false');
     this.calibrationPopover.hidden = true;
     this.calibrateBtn.setAttribute('aria-expanded', 'false');
-    this.volumePopover.hidden = true;
-    this.muteBtn.setAttribute('aria-expanded', 'false');
     this.scheduleIdleDim();
   }
 
@@ -812,7 +756,7 @@ export class Controls {
     this.coverEl.classList.toggle('is-hidden', !isCover);
     this.coverEl.setAttribute('aria-hidden', String(!isCover));
     if ('inert' in this.coverEl) {
-      (this.coverEl as HTMLElement & { inert: boolean }).inert = !isCover;
+      this.coverEl.inert = !this.bootDone || !isCover;
     }
 
     this.barEl.classList.toggle('is-visible', !isCover);
@@ -849,10 +793,14 @@ export class Controls {
     if (romanEl) {
       romanEl.textContent = track?.romanNumeral ?? 'I';
     }
+    const title = this.trackPickerBtn.querySelector('.ctrl-song-title');
+    if (title) title.textContent = track?.title ?? '';
+    this.trackPickerBtn.title = `Select song · ${track?.title ?? ''}`;
+    this.trackPickerBtn.setAttribute('aria-label', this.trackPickerBtn.title);
     this.trackOptionButtons.forEach((btn, id) => {
       const selected = id === this.trackId;
       btn.classList.toggle('is-active', selected);
-      btn.setAttribute('aria-checked', String(selected));
+      btn.setAttribute('aria-pressed', String(selected));
     });
   }
 
@@ -861,13 +809,21 @@ export class Controls {
     const safeTime = Math.max(0, Math.min(safeDuration, Number.isFinite(timeSec) ? timeSec : 0));
     const pct = (safeTime / safeDuration) * 100;
 
-    this.seekInput.max = String(safeDuration);
-    if (document.activeElement !== this.seekInput || this.isSeeking) {
-      this.seekInput.value = String(safeTime);
-    }
+    if (this.seekInput.max !== String(safeDuration)) this.seekInput.max = String(safeDuration);
+    if (!this.isSeeking) this.seekInput.value = String(safeTime);
     this.seekInput.style.setProperty('--seek-pct', `${pct.toFixed(2)}%`);
-    this.seekInput.setAttribute('aria-valuetext', `${formatTime(safeTime)} of ${formatTime(durationSec)}`);
-    this.timeReadout.textContent = `${formatTime(safeTime)} / ${formatTime(durationSec)}`;
+    const elapsed = formatTime(safeTime);
+    const total = formatTime(durationSec);
+    const text = `${elapsed} / ${total}`;
+    if (this.timeReadout.textContent !== text || !this.seekInput.hasAttribute('aria-valuetext')) {
+      this.seekInput.setAttribute('aria-valuetext', `${elapsed} of ${total}`);
+      this.timeReadout.textContent = text;
+    }
+  }
+
+  public getBottomInset(mode: AppMode = this.mode): number {
+    const el = mode === 'cover' ? this.coverMargin : this.barEl;
+    return el.offsetHeight + parseFloat(getComputedStyle(el).bottom);
   }
 
   // Public API
@@ -886,6 +842,7 @@ export class Controls {
   public finishBoot(immediate = false): void {
     if (this.disposed) return;
     this.bootDone = true;
+    this.coverEl.inert = this.mode !== 'cover';
     this.bootProgress = 1;
     this.bootFillEl.style.transform = 'scaleX(1)';
     this.bootTrackEl.setAttribute('aria-valuenow', '100');
@@ -915,8 +872,10 @@ export class Controls {
 
   public setMode(mode: AppMode, immediate = false): void {
     if (this.mode === mode && !immediate) return;
+    const focus = !immediate && this.rootEl.contains(document.activeElement);
     this.mode = mode;
     this.syncModeUI(immediate);
+    if (focus) (mode === 'cover' ? this.openJournalBtn : this.playPauseBtn).focus({ preventScroll: true });
   }
 
   public setTrack(trackId: TrackId): void {
@@ -950,7 +909,12 @@ export class Controls {
     this.volumeSlider.value = String(muted ? 0 : volume);
     this.volumeSlider.style.setProperty('--vol-pct', `${((muted ? 0 : volume) * 100).toFixed(1)}%`);
     this.muteBtn.innerHTML = muted || volume <= 0.001 ? ICONS.volumeMuted : ICONS.volumeHigh;
+    if (volume > 0) this.lastAudibleVolume = volume;
     this.muteBtn.setAttribute('aria-label', muted || volume <= 0.001 ? 'Unmute' : 'Mute');
+    this.muteBtn.title = muted || volume <= 0.001 ? 'Unmute (M)' : 'Mute (M)';
+    this.settingsMuteBtn.innerHTML = this.muteBtn.innerHTML;
+    this.settingsMuteBtn.setAttribute('aria-label', this.muteBtn.getAttribute('aria-label')!);
+    this.volumeSlider.setAttribute('aria-valuetext', `${Math.round((muted ? 0 : volume) * 100)}%`);
   }
 
   public setPlayBoth(enabled: boolean): void {
@@ -961,6 +925,7 @@ export class Controls {
 
   public setTranscriptOpen(open: boolean): void {
     this.transcriptOpen = open;
+    this.coverEl.querySelector('[data-action="open-transcript"]')?.setAttribute('aria-expanded', String(open));
     this.transcriptBtn.classList.toggle('is-active', open);
     this.transcriptBtn.setAttribute('aria-expanded', String(open));
     this.scheduleIdleDim();
@@ -981,6 +946,12 @@ export class Controls {
     currentLineOffsetMs: number
   ): void {
     if (trackId !== this.trackId) return;
+    if (
+      this.currentTrackOffsetMs === offsetMs &&
+      this.currentLineIndex === currentLineIndex &&
+      this.currentLineOffsetMs === currentLineOffsetMs &&
+      this.phraseOffsetSlider.disabled === (currentLineIndex === null)
+    ) return;
     this.currentTrackOffsetMs = Math.round(offsetMs);
     this.trackOffsetSlider.value = String(Math.max(-2000, Math.min(2000, this.currentTrackOffsetMs)));
     this.trackOffsetReadout.textContent = `${this.currentTrackOffsetMs > 0 ? '+' : ''}${this.currentTrackOffsetMs} ms`;
@@ -990,6 +961,7 @@ export class Controls {
     const hasLine = currentLineIndex !== null;
     this.phraseSection.classList.toggle('is-disabled', !hasLine);
     this.phraseOffsetSlider.disabled = !hasLine;
+    this.phraseSection.querySelectorAll('button').forEach(btn => { btn.disabled = !hasLine; });
     this.phraseLabel.textContent = hasLine ? `Line ${currentLineIndex + 1}` : 'Current line';
     this.phraseOffsetSlider.value = String(Math.max(-1500, Math.min(1500, this.currentLineOffsetMs)));
     this.phraseOffsetReadout.textContent = `${this.currentLineOffsetMs > 0 ? '+' : ''}${this.currentLineOffsetMs} ms`;
@@ -1084,19 +1056,19 @@ export class Controls {
     this.seekInput.removeEventListener('pointerdown', this.handleSeekStart);
     this.seekInput.removeEventListener('input', this.handleSeekInput);
     this.seekInput.removeEventListener('change', this.handleSeekCommit);
+    this.seekInput.removeEventListener('pointercancel', this.handleSeekEnd);
+    this.seekInput.removeEventListener('lostpointercapture', this.handleSeekEnd);
+    this.seekInput.removeEventListener('blur', this.handleSeekEnd);
 
     this.volumeSlider.removeEventListener('input', this.handleVolumeInput);
     this.trackOffsetSlider.removeEventListener('input', this.handleTrackOffsetSlider);
     this.phraseOffsetSlider.removeEventListener('input', this.handlePhraseOffsetSlider);
 
-    this.volumeGroup.removeEventListener('pointerenter', this.handleVolumeHoverEnter);
-    this.volumeGroup.removeEventListener('pointerleave', this.handleVolumeHoverLeave);
-
     document.removeEventListener('keydown', this.handleKeyDown);
-    document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
+    document.removeEventListener('pointerdown', this.dismissOutside);
     document.removeEventListener('pointermove', this.handleUserActivity);
     document.removeEventListener('touchstart', this.handleUserActivity);
-    document.removeEventListener('focusin', this.handleUserActivity);
+    document.removeEventListener('focusin', this.handleFocus);
     document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
 
     this.rootEl.remove();

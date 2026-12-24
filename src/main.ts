@@ -16,6 +16,8 @@ import {
   findActiveLineIndexAt,
   findActivePageIndexAt,
 } from './lyrics/alignment.ts';
+import { readingPages } from './lyrics/readingPages.ts';
+import { pageTextureSize } from './scene/Framing.ts';
 import { JournalScene } from './scene/JournalScene.ts';
 import type {
   AppMode,
@@ -43,37 +45,6 @@ function detectInitialQualityTier(): QualityTier {
     return 'ultra';
   }
   return cores >= 4 ? 'high' : 'medium';
-}
-
-function getPageTextureDimensions(
-  viewportWidth: number,
-  viewportHeight: number,
-  qualityTier: QualityTier
-): { widthPx: number; heightPx: number } {
-  const isPortrait = viewportHeight > viewportWidth;
-  if (isPortrait) {
-    const w = qualityTier === 'ultra' || qualityTier === 'high' ? 1280 : qualityTier === 'medium' ? 1152 : 1024;
-    return { widthPx: w, heightPx: w };
-  }
-  if (qualityTier === 'ultra') {
-    const target = viewportWidth >= 1920 ? 2560 : 2048;
-    return { widthPx: target, heightPx: target };
-  }
-  if (qualityTier === 'high') return { widthPx: 1792, heightPx: 1792 };
-  if (qualityTier === 'medium') return { widthPx: 1408, heightPx: 1408 };
-  return { widthPx: 1024, heightPx: 1024 };
-}
-
-function getTurtleUvForViewport(
-  viewportWidth: number,
-  viewportHeight: number,
-  isFinalPage: boolean
-): { u: number; v: number } {
-  const isPortrait = viewportHeight > viewportWidth;
-  if (isFinalPage) {
-    return isPortrait ? { u: 0.56, v: 0.27 } : { u: 0.58, v: 0.26 };
-  }
-  return isPortrait ? { u: 0.58, v: 0.22 } : { u: 0.57, v: 0.23 };
 }
 
 async function fetchTrackData(trackId: TrackId): Promise<TrackTranscript> {
@@ -113,17 +84,15 @@ async function bootstrap(): Promise<void> {
   let trackId: TrackId = 'track1';
   let playBoth = true;
   let reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let qualityTier: QualityTier = detectInitialQualityTier();
-  let viewportWidth = window.innerWidth;
-  let viewportHeight = window.innerHeight;
+  const qualityTier: QualityTier = detectInitialQualityTier();
   let lastPageIndex = -1;
   let lastUnderPageKey = '';
   let lastOutgoingPageKey = '';
   let lastMinLyricCssPx = 20;
-  let lastTimeSec = 0;
   let endedPromptVisible = false;
   let rafId: number | null = null;
   let lastFrameMs = performance.now();
+  let atmosphereTime = 0;
   let wakeUntilMs = performance.now() + 2600;
   let disposed = false;
 
@@ -153,7 +122,7 @@ async function bootstrap(): Promise<void> {
       renderFrame(true);
     }
   );
-  scene.resize(viewportWidth, viewportHeight);
+
 
   // Audio master clock
   const audio = new AudioClock({
@@ -196,6 +165,7 @@ async function bootstrap(): Promise<void> {
         void openJournal(trackId, true);
       },
       onSelectTrack: (selectedId, opts) => {
+        audio.unlockAudio();
         if (opts?.openJournal || mode === 'playing') {
           void switchTrack(selectedId, 0, opts?.autoPlay ?? !audio.isPaused(), true);
         } else {
@@ -351,7 +321,7 @@ async function bootstrap(): Promise<void> {
         transcriptDrawer.setDisplayedTrack(selectedId);
       },
       onSeekLine: (selectedId, timeSec) => {
-        void openAndSeek(selectedId, timeSec, false);
+        void openAndSeek(selectedId, timeSec, !audio.isPaused());
       },
       onClose: () => {
         transcriptDrawer.setOpen(false);
@@ -364,9 +334,39 @@ async function bootstrap(): Promise<void> {
 
   // Wait for bundled local fonts (gracefully bounded to 2.5s) + track1 metadata
   await Promise.all([
+    scene.ready(),
     pageRenderer.ensureFontsLoaded(2500),
     audio.loadTrack(TRACKS[trackId], false),
   ]);
+
+  // The camera, glyph layout and page turns share one measured film gate.
+  let sheetSize = pageTextureSize(scene.getFraming(), qualityTier, window.devicePixelRatio);
+  function fitSheets(): void {
+    const css = getComputedStyle(document.documentElement);
+    const safe = (edge: string) => parseFloat(css.getPropertyValue('--safe-' + edge)) || 0;
+    const width = stageEl.clientWidth || window.innerWidth;
+    const height = stageEl.clientHeight || window.innerHeight;
+    scene.resize(width, height, {
+      controls: controls.getBottomInset('playing'),
+      cover: controls.getBottomInset('cover'),
+      top: safe('top'), left: safe('left'), right: safe('right'),
+    });
+    const frame = scene.getFraming();
+    sheetSize = pageTextureSize(frame, scene.getQualityTier(), window.devicePixelRatio);
+    pageRenderer.invalidate();
+    for (const tid of ['track1', 'track2'] as const) {
+      const original = applyTimingCalibration(rawTranscripts[tid], calibration);
+      const min = Math.min(18, Math.max(15.5, frame.pageWidth * 0.053));
+      transcripts[tid] = readingPages(original, page => {
+        const { widthPx, heightPx } = sheetSize;
+        const layout = pageRenderer.getLayout(page, widthPx, heightPx, frame.pageWidth, frame.pageWidth * frame.heightScale);
+        return layout.minLyricCssPx >= min;
+      });
+    }
+    lastPageIndex = -1;
+    lastUnderPageKey = '';
+    lastOutgoingPageKey = '';
+  }
 
   // Sync initial UI state
   document.documentElement.dataset.reducedMotion = String(reducedMotion);
@@ -377,6 +377,7 @@ async function bootstrap(): Promise<void> {
   controls.setVolume(audio.getVolume(), audio.isMuted());
   controls.setTime(0, TRACKS[trackId].durationSec);
   transcriptDrawer.setReducedMotion(reducedMotion);
+  fitSheets();
   syncCalibrationReadout(0);
 
   controls.setBootProgress(1.0, 'Opening the journal…');
@@ -403,13 +404,8 @@ async function bootstrap(): Promise<void> {
 
   function applyAndSaveCalibration(): void {
     saveTimingCalibration(calibration);
-    transcripts = {
-      track1: applyTimingCalibration(rawTranscripts.track1, calibration),
-      track2: applyTimingCalibration(rawTranscripts.track2, calibration),
-    };
-    lastPageIndex = -1;
-    lastUnderPageKey = '';
-    lastOutgoingPageKey = '';
+    fitSheets();
+    transcriptDrawer.setTranscripts(transcripts);
     syncCalibrationReadout(audio.getTime());
     wake(400);
     renderFrame(true);
@@ -581,13 +577,13 @@ async function bootstrap(): Promise<void> {
     renderFrame(true);
   }
 
-  function getCurrentCueState(timeSec: number): { cueState: CueState; pageIndex: number } {
+  function getCurrentCueState(timeSec: number): { cueState: CueState; pageIndex: number; energy: number } {
     const transcript = transcripts[trackId];
     const pageIndex = Math.max(0, findActivePageIndexAt(transcript.pages, timeSec));
     const page = transcript.pages[pageIndex] ?? transcript.pages[0];
     const energy = reducedMotion || audio.isPaused() ? 0 : audio.getAudioEnergy();
     const cueState = computeCueState(trackId, timeSec, page, energy, reducedMotion);
-    return { cueState, pageIndex };
+    return { cueState, pageIndex, energy };
   }
 
   function renderFrame(forceImmediate = false): void {
@@ -597,13 +593,14 @@ async function bootstrap(): Promise<void> {
     lastFrameMs = nowMs;
 
     const currentTime = audio.getTime();
-    lastTimeSec = currentTime;
     const transcript = transcripts[trackId];
-    const { cueState, pageIndex } = getCurrentCueState(currentTime);
+    const { cueState, pageIndex, energy } = getCurrentCueState(currentTime);
     const activePage = transcript.pages[pageIndex] ?? transcript.pages[0];
     const nextPage = transcript.pages[Math.min(pageIndex + 1, transcript.pages.length - 1)] ?? activePage;
 
-    const { widthPx, heightPx } = getPageTextureDimensions(viewportWidth, viewportHeight, qualityTier);
+    const { widthPx, heightPx } = sheetSize;
+    const { pageWidth: viewportWidth, heightScale } = scene.getFraming();
+    const viewportHeight = viewportWidth * heightScale;
 
     const texResult = pageRenderer.render({
       page: activePage,
@@ -617,6 +614,7 @@ async function bootstrap(): Promise<void> {
     });
     lastMinLyricCssPx = texResult.minLyricCssPx;
 
+    scene.marker.update(texResult.layout, currentTime, cueState.hesitateCallActive);
     scene.setActivePageTextures(texResult.colorTexture, texResult.protectTexture, activePage.burnSeed);
 
     // Zero-pop outgoing page curling layer when transitioning into activePage
@@ -641,6 +639,10 @@ async function bootstrap(): Promise<void> {
             viewportWidth,
             viewportHeight,
             qualityTier
+          );
+          scene.outgoingMarker.update(
+            pageRenderer.getLayout(outPage, widthPx, heightPx, viewportWidth, viewportHeight),
+            outPage.displayEnd_s, outCue.hesitateCallActive,
           );
           scene.setOutgoingPageState(
             outTex.colorTexture,
@@ -672,17 +674,11 @@ async function bootstrap(): Promise<void> {
     }
     lastPageIndex = pageIndex;
 
-    const turtleUv = getTurtleUvForViewport(
-      viewportWidth,
-      viewportHeight,
-      activePage.layoutStyle === 'spoken-close'
-    );
-    scene.setTurtleUv(turtleUv.u, turtleUv.v);
+    scene.setTurtleUv(heightScale > 1.18 ? 0.42 : 0.565, heightScale < 0.85 ? 0.147 : 0.168);
 
-    const audioEnergy = reducedMotion || audio.isPaused() ? 0 : audio.getAudioEnergy();
-    // Use monotonic wall-clock time for ambient dust/dapple motion so even cover feels gently alive
-    const fxTimeSec = audio.isPaused() ? nowMs / 1000 : currentTime;
-    scene.update(cueState, audioEnergy, dt, fxTimeSec, reducedMotion);
+    // Dust and window light keep the same phase across pause, resume and scrub.
+    if (!reducedMotion) atmosphereTime += dt;
+    scene.update(cueState, energy, dt, atmosphereTime, reducedMotion, !audio.isPaused(), forceImmediate);
 
     if (!audio.isPaused()) {
       controls.setTime(currentTime, audio.getDuration());
@@ -690,9 +686,6 @@ async function bootstrap(): Promise<void> {
       syncCalibrationReadout(currentTime);
     }
 
-    if (forceImmediate) {
-      scene.renderNow();
-    }
   }
 
   function wake(durationMs = 800): void {
@@ -704,7 +697,12 @@ async function bootstrap(): Promise<void> {
     rafId = null;
     if (disposed) return;
 
-    renderFrame(false);
+    if (document.hidden) return;
+    // A resting scene needs only film cadence. Interactions and live music
+    // always use the display refresh rate.
+    if (!audio.isPaused() || performance.now() < wakeUntilMs || performance.now() - lastFrameMs >= 39) {
+      renderFrame(false);
+    }
 
     const ambientAlive = !reducedMotion && scene.getQualityTier() !== 'low';
     const stillActive =
@@ -718,7 +716,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function startLoopIfNeeded(): void {
-    if (disposed || rafId !== null) return;
+    if (disposed || document.hidden || rafId !== null) return;
     lastFrameMs = performance.now();
     rafId = requestAnimationFrame(tick);
   }
@@ -731,13 +729,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('pointermove', onPointerActivity, { passive: true });
 
   const handleResize = (): void => {
-    viewportWidth = window.innerWidth;
-    viewportHeight = window.innerHeight;
-    qualityTier = detectInitialQualityTier();
-    scene.resize(viewportWidth, viewportHeight);
-    lastPageIndex = -1;
-    lastUnderPageKey = '';
-    lastOutgoingPageKey = '';
+    fitSheets();
     wake(600);
     renderFrame(true);
   };
@@ -751,6 +743,10 @@ async function bootstrap(): Promise<void> {
   reducedMotionMq.addEventListener('change', handleMqChange);
 
   const handleVisibility = (): void => {
+    if (document.hidden && rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     if (document.visibilityState === 'visible') {
       const t = audio.getTime();
       controls.setTime(t, audio.getDuration());
@@ -826,6 +822,7 @@ async function bootstrap(): Promise<void> {
     },
     forceFontFallback: (failed = true) => {
       pageRenderer.setForceFontFallback(failed);
+      fitSheets();
       lastPageIndex = -1;
       lastUnderPageKey = '';
       lastOutgoingPageKey = '';
@@ -836,7 +833,7 @@ async function bootstrap(): Promise<void> {
       renderFrame(true);
     },
     getState: () => {
-      const t = audio.getTime() || lastTimeSec;
+      const t = audio.getTime();
       const { cueState, pageIndex } = getCurrentCueState(t);
       const displayInfo = scene.getDisplayInfo();
       return {
@@ -884,4 +881,8 @@ async function bootstrap(): Promise<void> {
   });
 }
 
-void bootstrap();
+void bootstrap().catch(() => {
+  // Missing alignment data, disabled storage, or a failed GPU initialization
+  // should never leave the music locked behind a loading curtain.
+  window.location.replace('/static.html');
+});

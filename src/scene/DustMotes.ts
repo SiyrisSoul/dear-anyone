@@ -22,6 +22,7 @@ uniform float uIntensity;
 
 varying float vAlpha;
 varying float vWarmthMix;
+varying float vDefocus;
 
 void main() {
   // Lazy curved laminar drift hovering above the journal & desk
@@ -58,8 +59,11 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 
   // Gentle depth-based point size with subtle bokeh feel close to camera
-  float distScale = 22.0 / max(-mvPos.z, 0.8);
-  gl_PointSize = clamp(aSize * uPixelRatio * distScale, 1.0, 26.0);
+  // Close fibres lose contrast and broaden softly beyond the focal plane.
+  vDefocus = smoothstep(.50,2.14,pos.z);
+  vAlpha *= mix(1.03,.41,vDefocus);
+  float distScale = 24.0 / max(-mvPos.z, 0.8);
+  gl_PointSize = clamp(aSize * uPixelRatio * distScale * (1.+vDefocus*1.85), 1.0, 38.0);
 }
 `;
 
@@ -69,6 +73,7 @@ uniform float uHdrBoost;
 
 varying float vAlpha;
 varying float vWarmthMix;
+varying float vDefocus;
 
 void main() {
   if (vAlpha < 0.008) discard;
@@ -80,13 +85,14 @@ void main() {
   // Soft radial lens-defocused glowing dust speck
   float soft = pow(1.0 - r, 2.35);
   float hotCore = exp(-r * r * 6.5) * 0.55;
-  float mask = soft + hotCore;
+  float disc = (1.-smoothstep(.35,.92,r))*.35;
+  float mask = mix(soft + hotCore,disc,vDefocus);
 
   vec3 coolSpeck = vec3(0.52, 0.72, 0.74);
   vec3 goldSpeck = mix(vec3(1.0, 0.82, 0.46), vec3(1.22, 0.88, 0.42), clamp(uWarmth, 0.0, 1.0));
   vec3 col = mix(coolSpeck, goldSpeck, vWarmthMix) * (1.0 + hotCore * uHdrBoost);
 
-  gl_FragColor = vec4(col, mask * vAlpha * 0.42);
+  gl_FragColor = vec4(col, mask * vAlpha * .57);
 }
 `;
 

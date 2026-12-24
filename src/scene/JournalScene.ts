@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DisplayP3ColorSpace, DisplayP3ColorSpaceImpl } from 'three/addons/math/ColorSpaces.js';
 import type { CueState, QualityTier } from '../types';
 import { PAGE_VERTEX_SHADER } from './shaders/pageVertex.glsl';
 import { PAGE_FRAGMENT_SHADER } from './shaders/pageFragment.glsl';
@@ -13,6 +14,8 @@ import {
   createPageStackGroup,
   type BindingAssembly,
 } from './JournalGeometry';
+import { Marker } from '../canvas/Highlighter';
+import { frameJournal, type Insets } from './Framing';
 import { DeskEnvironment } from './DeskEnvironment';
 import { DustMotes } from './DustMotes';
 import { GlassTurtle } from './GlassTurtle';
@@ -106,6 +109,7 @@ function createPageMaterial(
     hdrEnabled: boolean;
   },
   transparent = false,
+  marker = new Marker(),
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: PAGE_VERTEX_SHADER,
@@ -113,6 +117,8 @@ function createPageMaterial(
     side: THREE.DoubleSide,
     transparent,
     uniforms: {
+      ...marker.uniforms,
+      uHeightScale: { value: 1.0 },
       uPageWidth: { value: PAGE_WIDTH },
       uPageHeight: { value: PAGE_HEIGHT },
       uPageTex: { value: pageGeoUniforms.pageTex },
@@ -167,6 +173,8 @@ export class JournalScene {
   private readonly pageGeo: THREE.PlaneGeometry;
   private readonly underPageMesh: THREE.Mesh;
   private readonly underPageMat: THREE.ShaderMaterial;
+  public readonly marker = new Marker();
+  public readonly outgoingMarker = new Marker();
   private readonly activePageMesh: THREE.Mesh;
   private readonly activePageMat: THREE.ShaderMaterial;
   private readonly turningOutMesh: THREE.Mesh;
@@ -186,7 +194,11 @@ export class JournalScene {
   private readonly embers: EmberSystem;
 
   private qualityTier: QualityTier;
-  private isMobileViewport = false;
+  private framing = frameJournal(1280, 720);
+  private anchorU = 0.56;
+  private anchorV = 0.21;
+  private readonly coverReady: Promise<void>;
+  private lastCueTime = -1;
   private viewportWidth = 1280;
   private viewportHeight = 720;
 
@@ -270,7 +282,8 @@ export class JournalScene {
           drawingBufferColorSpace?: string;
         };
         if ('drawingBufferColorSpace' in gl) {
-          gl.drawingBufferColorSpace = 'display-p3';
+          THREE.ColorManagement.define({ [DisplayP3ColorSpace]: DisplayP3ColorSpaceImpl });
+          this.renderer.outputColorSpace = DisplayP3ColorSpace;
           this.activeColorGamut = 'display-p3';
         }
       } catch {
@@ -309,7 +322,7 @@ export class JournalScene {
     // Journal root group with subtle organic angle matching the photographs
     this.journalRoot = new THREE.Group();
     this.journalRoot.name = 'journal-root';
-    this.journalRoot.rotation.z = -0.022;
+    this.journalRoot.rotation.z = 0.042;
     this.scene.add(this.journalRoot);
 
     this.fallbackPaperTex = createSolidTexture(216, 198, 164, 255);
@@ -320,7 +333,6 @@ export class JournalScene {
     const initH = Math.max(1, Math.round(container.clientHeight || 720));
     this.viewportWidth = initW;
     this.viewportHeight = initH;
-    this.isMobileViewport = initW < 680;
     const initDpr = this.computeDpr(initW, initH);
     this.renderer.setPixelRatio(initDpr);
     this.renderer.setSize(initW, initH, false);
@@ -353,7 +365,7 @@ export class JournalScene {
 
     // 3. Woven petrol-teal cloth left spine + kettle-stitch flax twine knots
     this.binding = createBindingAssembly();
-    this.binding.group.visible = false; // hidden while Dear-Anyone.jpg cover is flat so there's zero double spine
+    this.binding.group.visible = true;
     this.journalRoot.add(this.binding.group);
 
     // 4. Shared subdivided page geometry (112x112 on ultra, 96 high, 72 med, 56 low)
@@ -401,7 +413,7 @@ export class JournalScene {
       stackOffsetZ: 0.0,
       qualityTier,
       hdrEnabled: this.useHdrPipeline,
-    });
+    }, false, this.marker);
     this.activePageMesh = new THREE.Mesh(this.pageGeo, this.activePageMat);
     this.activePageMesh.name = 'journal-active-page';
     this.activePageMesh.renderOrder = 4;
@@ -415,7 +427,7 @@ export class JournalScene {
       stackOffsetZ: 0.016,
       qualityTier,
       hdrEnabled: this.useHdrPipeline,
-    });
+    }, false, this.outgoingMarker);
     this.turningOutMesh = new THREE.Mesh(this.pageGeo, this.turningOutMat);
     this.turningOutMesh.name = 'journal-turning-out-page';
     this.turningOutMesh.renderOrder = 6;
@@ -470,10 +482,13 @@ export class JournalScene {
     this.journalRoot.add(this.embers.points);
 
     // Load cover photograph (/media/Dear-Anyone.jpg) immediately with zero flash
+    let signalCover: () => void;
+    this.coverReady = new Promise<void>((resolve) => { signalCover = resolve; });
     const loader = new THREE.TextureLoader();
     loader.load(
       '/media/Dear-Anyone.jpg',
       (tex) => {
+        signalCover();
         if (this.disposed) {
           tex.dispose();
           return;
@@ -491,7 +506,8 @@ export class JournalScene {
       },
       undefined,
       () => {
-        // Silent graceful fallback to paper texture if cover photo fails offline
+        signalCover();
+        // Graceful fallback if the cover is unavailable.
         this.coverLoaded = true;
         this.applyCoverState();
         this.needsRender = true;
@@ -534,14 +550,17 @@ export class JournalScene {
     this.renderNow();
   }
 
+  public async ready(): Promise<void> {
+    await Promise.race([
+      Promise.all([this.coverReady, this.deskEnv.ready]),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  }
+
   private computeDpr(w: number, h: number): number {
     const rawDpr = window.devicePixelRatio || 1;
-    const isMobile = w < 680;
-    if (isMobile) return Math.min(rawDpr, 1.75);
-    // Allow full 2.0 DPR on ultra even on 2560x1440 (5120x2880 backing!)
-    if (this.qualityTier === 'ultra') return Math.min(rawDpr, 2.0);
-    if (w >= 2400 || h >= 1400) return Math.min(rawDpr, 1.75);
-    return Math.min(rawDpr, 2.0);
+    const limit = { ultra: 14_745_600, high: 6_300_000, medium: 3_450_000, low: 1_920_000 }[this.qualityTier];
+    return Math.min(rawDpr, w <= 520 ? 2.75 : 2, Math.sqrt(limit / (w * h)));
   }
 
   private syncHdrPipelineFlag(enabled: boolean): void {
@@ -611,8 +630,8 @@ export class JournalScene {
     }
     if (this.lastBurnSeed !== burnSeed) {
       this.lastBurnSeed = burnSeed;
-      this.activePageMat.uniforms.uBurnSeed.value = burnSeed;
-      this.underPageMat.uniforms.uBurnSeed.value = burnSeed;
+      this.activePageMat.uniforms.uBurnSeed.value = burnSeed % 91;
+      this.underPageMat.uniforms.uBurnSeed.value = burnSeed % 91;
       this.needsRender = true;
     }
   }
@@ -635,8 +654,8 @@ export class JournalScene {
       u.uProtectTex.value = protectTex ?? this.fallbackProtectTex;
       this.needsRender = true;
     }
-    if (u.uBurnSeed.value !== burnSeed) {
-      u.uBurnSeed.value = burnSeed;
+    if (u.uBurnSeed.value !== burnSeed % 91) {
+      u.uBurnSeed.value = burnSeed % 91;
       this.needsRender = true;
     }
     if (u.uBurn.value !== burnAmount) {
@@ -658,6 +677,9 @@ export class JournalScene {
   }
 
   public setTurtleUv(u: number, v: number): void {
+    if (this.anchorU === u && this.anchorV === v) return;
+    this.anchorU = u;
+    this.anchorV = v;
     this.turtle.setUv(u, v);
     this.activePageMat.uniforms.uTurtlePos.value.set(u, v);
     this.needsRender = true;
@@ -681,85 +703,63 @@ export class JournalScene {
     this.coverMat.uniforms.uCoverEdgeFade.value = THREE.MathUtils.smoothstep(p, 0.82, 1.0);
     this.coverMesh.visible = this.coverLoaded && p < 0.999;
 
-    // Reveal the sculpted stitched linen spine seamlessly once cover begins lifting
-    // so there is zero double spine when Dear-Anyone.jpg is flat on screen.
-    this.binding.group.visible = p > 0.008;
-    const spineSlide = THREE.MathUtils.smoothstep(p, 0.01, 0.35);
-    this.binding.group.position.x = (1 - spineSlide) * -0.14;
+    // The binding is part of the object, including when the book is closed.
+    this.binding.group.visible = true;
   }
 
-  public resize(width: number, height: number): void {
-    const w = Math.max(1, Math.round(width));
-    const h = Math.max(1, Math.round(height));
-    this.viewportWidth = w;
-    this.viewportHeight = h;
-    this.isMobileViewport = w < 680;
-
+  public resize(width: number, height: number, insets?: Insets): void {
+    const w = this.viewportWidth = Math.max(1, Math.round(width));
+    const h = this.viewportHeight = Math.max(1, Math.round(height));
+    this.framing = frameJournal(w, h, insets ?? this.framing.insets);
     const dpr = this.computeDpr(w, h);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, false);
-
-    this.hdrComposer?.resize(Math.round(w * dpr), Math.round(h * dpr));
+    this.renderer.setDrawingBufferSize(w, h, dpr);
+    this.hdrComposer?.resize(Math.floor(w * dpr), Math.floor(h * dpr));
     this.dustMotes.setPixelRatio(dpr);
-
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-
-    // Auto-shift turtle slightly rightward/lower on narrow portrait mobile so it stays clear of lyrics
-    if (this.isMobileViewport && h > w * 1.2) {
-      this.setTurtleUv(0.60, 0.19);
-    } else {
-      this.setTurtleUv(0.56, 0.25);
-    }
-
-    this.updateCameraBase(0, 0, 0, 0);
+    this.updateCameraBase(0, 0, 0, 0, 0);
     this.needsRender = true;
   }
 
+  public getFraming() { return this.framing; }
+
   private updateCameraBase(
-    offsetX: number,
-    offsetY: number,
-    offsetZ: number,
-    rotZOffset: number,
+    offsetX: number, offsetY: number, dolly: number, roll: number, reveal: number,
   ): void {
-    const aspect = this.viewportWidth / Math.max(1, this.viewportHeight);
-    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const tanHalf = Math.tan(fovRad * 0.5);
-
-    const distForWidth = (PAGE_WIDTH * 1.07) / (2 * tanHalf * Math.max(aspect, 0.35));
-    const distForHeight = (PAGE_HEIGHT * 0.99) / (2 * tanHalf);
-
-    let baseDist: number;
-    let centerOffsetX = -0.06;
-    if (aspect < 1.0) {
-      // Mobile portrait: clean full-width framing with generous margin above 3-row controls
-      baseDist = Math.max(distForWidth * 1.04, 7.8);
-      centerOffsetX = -0.08;
-    } else if (aspect < 1.25) {
-      // Square-ish tablet or reference 1:1 capture
-      baseDist = Math.max(distForHeight * 0.92, distForWidth * 0.94);
-      centerOffsetX = -0.04;
-    } else if (aspect > 1.85 && this.viewportHeight < 520) {
-      // Mobile landscape: pull back so heading AND last lyric line sit clear of edges & bottom bar
-      baseDist = Math.max(distForHeight * 1.18, 7.45);
-      centerOffsetX = -0.02;
-    } else if (this.viewportWidth >= 1920 || aspect >= 1.7) {
-      // 4K/5K widescreen: slightly wider balanced framing showing journal + right walnut desk keepsake card
-      baseDist = Math.max(distForHeight * 1.02, 6.45);
-      centerOffsetX = 0.28;
-    } else {
-      // Desktop (1440x900): rich cinematic macro framing showing journal + walnut desk margins + brass pen hint
-      baseDist = Math.max(distForHeight * 0.94, 5.95);
-      centerOffsetX = 0.06;
-    }
-
+    const { pageWidth, heightScale, coverWidth, insets } = this.framing;
+    const w = this.viewportWidth;
+    const h = this.viewportHeight;
+    const opened = THREE.MathUtils.smoothstep(this.coverTurnProgress, 0.06, 0.86);
+    const scaleY = THREE.MathUtils.lerp(1, heightScale, opened);
+    const fittedWidth = THREE.MathUtils.lerp(coverWidth, pageWidth, opened);
+    const pixelsPerUnit = fittedWidth / PAGE_WIDTH;
+    const bottom = THREE.MathUtils.lerp(insets.cover, insets.controls, opened);
+    const tilt = 0.119 + 0.035 * (1 - opened) + offsetY * 0.23;
+    const widthInWorld = (w - insets.left - insets.right) / pixelsPerUnit;
+    const room = THREE.MathUtils.smoothstep(widthInWorld, 4.7, 6.9);
+    const center = -0.046 + room * (-0.015 + reveal * 0.39);
+    const focusX = center + offsetX * (0.09 + room * 0.36);
+    const focusY = 0.018 + offsetY * 0.37;
+    const distance = 8.9;
+    // Lens shift keeps the journal centred in the space above the transport.
+    // It avoids the keystoning caused by tilting the camera to dodge controls.
     this.camera.position.set(
-      centerOffsetX + offsetX,
-      offsetY,
-      baseDist + offsetZ,
+      center + 0.44 + offsetX,
+      -Math.sin(tilt) * distance + focusY,
+      Math.cos(tilt) * distance + 0.05,
     );
-    this.camera.lookAt(centerOffsetX * 0.72 + offsetX * 0.35, offsetY * 0.35, -0.08);
-    this.journalRoot.rotation.z = -0.022 + rotZOffset;
+    this.camera.lookAt(focusX, focusY, 0.05);
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(h / (2 * pixelsPerUnit * distance * (1 + dolly))));
+    this.camera.setViewOffset(w, h, (insets.right - insets.left) * 0.5, (bottom - insets.top) * 0.5, w, h);
+    this.journalRoot.rotation.z = THREE.MathUtils.lerp(0.068, 0.042, opened) + roll;
+    this.pageStack.group.scale.y = this.binding.group.scale.y = this.activePageMesh.scale.y =
+      this.underPageMesh.scale.y = this.turningOutMesh.scale.y = this.coverMesh.scale.y = scaleY;
+    this.embers.points.scale.y = this.smoke.group.scale.y = scaleY;
+    this.deskEnv.setBookSize(scaleY, 0.30, widthInWorld);
+    this.turtle.setPageScale(scaleY);
+    // Keep each prop in its chosen place for a complete camera move.
+    const rightReach = -0.141 + room * 0.47 + widthInWorld * 0.5 - 0.11;
+    this.activePageMat.uniforms.uHeightScale.value = scaleY;
+    this.turningOutMat.uniforms.uHeightScale.value = scaleY;
+    this.turtleCard.setLayout(rightReach, scaleY);
   }
 
   public update(
@@ -768,6 +768,8 @@ export class JournalScene {
     dt: number,
     timeSec: number,
     reducedMotion: boolean,
+    playing = true,
+    force = false,
   ): void {
     if (this.disposed) return;
 
@@ -776,7 +778,7 @@ export class JournalScene {
     this.lastTimeSec = effTime;
 
     // Adaptive FPS guard (only during active animation, ignores long background tabs)
-    if (dt > 0.004 && dt < 0.25 && this.qualityTier !== 'low') {
+    if (playing && dt > 0.004 && dt < 0.25 && this.qualityTier !== 'low') {
       if (dt > 0.042) {
         this.slowFrameCount++;
         if (this.slowFrameCount > 65) {
@@ -797,6 +799,7 @@ export class JournalScene {
           } else {
             this.hdrComposer?.setQualityTier(nextTier);
           }
+          this.resize(this.viewportWidth, this.viewportHeight);
           this.slowFrameCount = 0;
           this.needsRender = true;
         }
@@ -838,13 +841,14 @@ export class JournalScene {
     // 3. Apply restrained camera framing + parallax
     const camScale = reducedMotion ? 0.0 : 1.0;
     const ct = cueState.cameraTarget;
-    const parX = this.pointerX * 0.095 * camScale;
-    const parY = -this.pointerY * 0.075 * camScale;
+    const live = THREE.MathUtils.smoothstep(this.coverTurnProgress, 0.32, 1);
+    const movement = camScale * live;
     this.updateCameraBase(
-      ct.x * 0.28 + parX,
-      ct.y * 0.22 + parY,
-      THREE.MathUtils.clamp(ct.z * 0.18, -0.35, 0.45),
-      ct.rotZ * 0.28 * camScale,
+      ct.x * 2.45 * movement + this.pointerX * 0.18 * camScale,
+      ct.y * 1.86 * movement - this.pointerY * 0.095 * camScale,
+      THREE.MathUtils.clamp((3.25 - ct.z) * 0.155, -0.042, this.framing.heightScale > 1 ? 0.028 : 0.055) * movement,
+      ct.rotZ * 1.48 * movement - this.pointerX * 0.006 * camScale,
+      cueState.turtleCardVisibility * live,
     );
 
     // 4. Sync lighting & shader uniforms across 3-sheet stack + desk environment
@@ -874,7 +878,9 @@ export class JournalScene {
         : THREE.MathUtils.clamp(cueState.pageTurnOutProgress, 0, 1)
       : 0;
 
-    this.turningOutMesh.visible = hasOutgoing && turnOutProg < 0.999;
+    const insideOpen = this.coverTurnProgress > 0.001 || !this.coverLoaded;
+    this.underPageMesh.visible = this.activePageMesh.visible = insideOpen;
+    this.turningOutMesh.visible = insideOpen && hasOutgoing && turnOutProg < 0.999;
 
     // Active sheet ALWAYS sits rock-solid flat (uTurnProgress = 0)
     activeU.uBurn.value = cueState.burnAmount;
@@ -882,7 +888,7 @@ export class JournalScene {
     activeU.uEmberIntensity.value = effEmber;
     activeU.uTime.value = effTime;
     activeU.uTurnProgress.value = 0.0;
-    activeU.uIncomingTurnShadow.value = turnOutProg;
+    activeU.uIncomingTurnShadow.value = Math.max(turnOutProg, this.coverMat.uniforms.uTurnProgress.value % 1);
     activeU.uLightShaftAngle.value = beamAngle;
     activeU.uLightShaftWarmth.value = cueState.lightShaftWarmth;
     activeU.uAmbientCoolness.value = cueState.ambientCoolness;
@@ -934,11 +940,9 @@ export class JournalScene {
     const turtleVis = cueState.turtleVisibility * coverOpenMask;
     activeU.uTurtleVis.value = turtleVis;
 
-    const baseU = this.isMobileViewport && this.viewportHeight > this.viewportWidth * 1.2 ? 0.60 : 0.56;
-    const baseV = this.isMobileViewport && this.viewportHeight > this.viewportWidth * 1.2 ? 0.19 : 0.25;
     activeU.uTurtlePos.value.set(
-      baseU + cueState.turtlePosOffset.du,
-      baseV + cueState.turtlePosOffset.dv,
+      this.anchorU + cueState.turtlePosOffset.du,
+      this.anchorV + cueState.turtlePosOffset.dv,
     );
 
     this.turtle.update(
@@ -948,11 +952,12 @@ export class JournalScene {
       cueState.twinFlameWarmth,
       cueState.turtlePosOffset,
       effTime,
+      turnOutProg,
     );
 
     // 6. Update 1:1 "YOU'RE TURTLEY AWESOME" keepsake card resting on right walnut desk
     const cardVis = cueState.turtleCardVisibility * coverOpenMask;
-    this.turtleCard.update(cardVis, cueState.lightShaftWarmth);
+    this.turtleCard.update(cardVis, cueState.lightShaftWarmth, cueState.turtleLift, turnOutProg);
 
     // 7. Update floating dust motes, smoke wisps & HDR ember flecks
     const fxScale = coverOpenMask;
@@ -987,7 +992,9 @@ export class JournalScene {
         scaledAudio > 0.005 ||
         (hasOutgoing && turnOutProg > 0.001 && turnOutProg < 0.999));
 
-    if (this.needsRender || animating || liveFxActive) {
+    const cueChanged = this.lastCueTime !== cueState.time;
+    this.lastCueTime = cueState.time;
+    if (force || this.needsRender || animating || liveFxActive || cueChanged) {
       this.renderNow();
     }
   }

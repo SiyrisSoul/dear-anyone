@@ -1,20 +1,9 @@
-/**
- * PageTextureRenderer
- *
- * Renders synchronized textures for the active journal sheet and next under-sheet:
- * 1. `colorTexture` (THREE.CanvasTexture, SRGBColorSpace, flipY=true):
- *    warm cotton paper grain → gutter shadow → shallow blue-gray ruled lines →
- *    embossed opening ghost loops → embossed "I'm sorry" pressure marks →
- *    optional split-screen hairline rule → optional capillary ink-bled teardrop stain →
- *    multiplied chisel-tip highlighter buffer → crisp handwritten ink.
- * 2. `protectTexture` (THREE.CanvasTexture, NoColorSpace, 256×256, flipY=true):
- *    encodes text protection (1.0 = protected from burn) for active & upcoming lines
- *    until >= 1.2s (soft hold to 1.35s, gentle fade through 1.65s) after each line ends.
- * 3. `renderUnderSheet(...)`:
- *    renders the clean un-highlighted ruled next sheet seen peeking through a burning corner.
+/** Cached paper and ink, with independent low-resolution burn protection.
+ * Moving marker strokes are composited in the page shader in linear light.
  */
 
 import * as THREE from 'three';
+import { fitPage } from './fitPage';
 import type {
   CueState,
   LyricLine,
@@ -29,18 +18,9 @@ import {
   createOffscreenCanvas,
   drawRuledLines,
   getPaperBaseCanvas,
-  getPaperToothMask,
-  hash2D,
   mulberry32,
   PAPER_PALETTE,
 } from './PaperGrain';
-import {
-  clearHighlighterBuffers,
-  computeHighlighterDrying,
-  computeWordSweepProgress,
-  paintHighlighterLayer,
-  type HighlighterStrokeLine,
-} from './Highlighter';
 
 const FONT_FALLBACK_STACK = `'Segoe Print', 'Bradley Hand', Georgia, serif`;
 const PROTECT_SIZE = 256;
@@ -146,19 +126,6 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function roundQ(v: number, step = 0.01): number {
   return Math.round(v / step) * step;
-}
-
-function estimateDisplayedPageWidthCss(viewportWidth: number, viewportHeight: number): number {
-  const vw = Math.max(300, viewportWidth);
-  const vh = Math.max(400, viewportHeight || 844);
-  if (vw <= 500) {
-    // Portrait phone: journal sheet spans ~88% of viewport width
-    return vw * 0.88;
-  }
-  if (vw <= 900) {
-    return Math.min(vw * 0.82, vh * 0.78);
-  }
-  return Math.min(vw * 0.56, vh * 0.82);
 }
 
 function getAnisotropy(tier: QualityTier): number {
@@ -291,34 +258,6 @@ function drawEmbossedApologyMarks(
     ctx.restore();
   }
 
-  ctx.restore();
-}
-
-/**
- * Draws the subtle hairline vertical split-screen rule softly centered on the page.
- */
-function drawSplitScreenHairline(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  alpha: number
-): void {
-  if (alpha <= 0.01) return;
-  const x = width * 0.505;
-  const scale = width / 1024;
-  ctx.save();
-  const grad = ctx.createLinearGradient(x, height * 0.06, x, height * 0.94);
-  grad.addColorStop(0, 'rgba(32, 44, 52, 0)');
-  grad.addColorStop(0.18, `rgba(32, 44, 52, ${(alpha * 0.42).toFixed(3)})`);
-  grad.addColorStop(0.5, `rgba(32, 44, 52, ${(alpha * 0.55).toFixed(3)})`);
-  grad.addColorStop(0.82, `rgba(32, 44, 52, ${(alpha * 0.42).toFixed(3)})`);
-  grad.addColorStop(1, 'rgba(32, 44, 52, 0)');
-  ctx.strokeStyle = grad;
-  ctx.lineWidth = Math.max(0.8, 1.15 * scale);
-  ctx.beginPath();
-  ctx.moveTo(x, height * 0.06);
-  ctx.lineTo(x, height * 0.94);
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -477,6 +416,8 @@ export class PageTextureRenderer {
   private layoutCache = new Map<string, PageLayout>();
   private underSheetCache = new Map<string, THREE.CanvasTexture>();
   private lastRenderKey = '';
+  private lastProtectKey = '';
+  private outgoingProtect: THREE.CanvasTexture | null = null;
   private lastLayout: PageLayout | null = null;
   private lastMinLyricCssPx = 20;
 
@@ -588,9 +529,7 @@ export class PageTextureRenderer {
   public setForceFontFallback(failed: boolean): void {
     this.forceFallback = failed;
     this.fontsFailed = failed;
-    this.layoutCache.clear();
-    this.underSheetCache.clear();
-    this.lastRenderKey = '';
+    this.invalidate();
   }
 
   private getEffectiveFontsFailed(override?: boolean): boolean {
@@ -598,308 +537,27 @@ export class PageTextureRenderer {
   }
 
   private getPageCacheKey(page: LyricPage): string {
-    return `${page.trackId}:p${page.pageIndex}:${page.layoutStyle}:${page.burnSeed}`;
+    return `${page.trackId}:p${page.pageIndex}:${page.layoutStyle}:${page.burnSeed}:${page.lines.length}`;
   }
 
-  /**
-   * Computes and caches exact word-wrapped layout and ruled baselines for a page.
-   * Enforces minimum readable target (~18–22 CSS px) on portrait mobile (<= 500px wide)
-   * and NEVER shrinks an entire page of text to fit.
-   */
+  public invalidate(): void {
+    for (const tex of this.underSheetCache.values()) tex.dispose();
+    this.layoutCache.clear();
+    this.underSheetCache.clear();
+    this.lastProtectKey = '';
+    this.lastRenderKey = '';
+  }
+
   public getLayout(
-    page: LyricPage,
-    widthPx: number,
-    heightPx: number,
-    viewportWidth: number,
-    viewportHeight = 844,
-    fontsFailedOverride?: boolean
+    page: LyricPage, widthPx: number, heightPx: number, viewportWidth: number,
+    viewportHeight = 844, fontsFailedOverride?: boolean,
   ): PageLayout {
     const fontsFailed = this.getEffectiveFontsFailed(fontsFailedOverride);
     const pageKey = this.getPageCacheKey(page);
-    const key = `${pageKey}:${widthPx}x${heightPx}:vw${Math.round(viewportWidth)}:vh${Math.round(viewportHeight)}:f${fontsFailed ? 1 : 0}`;
-
+    const key = [pageKey, widthPx, heightPx, viewportWidth, viewportHeight, fontsFailed].join(':');
     const cached = this.layoutCache.get(key);
     if (cached) return cached;
-
-    const displayedPageW = estimateDisplayedPageWidthCss(viewportWidth, viewportHeight);
-    const pxPerCssPx = widthPx / Math.max(200, displayedPageW);
-
-    const isMobile = viewportWidth <= 500;
-
-    // Target CSS px size per layout style (strictly honoring 18..22+ CSS px on portrait mobile!)
-    let targetCssPx: number;
-    switch (page.layoutStyle) {
-      case 'cover-align':
-        targetCssPx = isMobile ? 22 : 34;
-        break;
-      case 'sparse-final':
-        targetCssPx = isMobile ? 21.5 : 30;
-        break;
-      case 'spoken-close':
-        targetCssPx = isMobile ? 19.5 : 26;
-        break;
-      case 'spaced':
-        targetCssPx = isMobile ? 19.5 : 26;
-        break;
-      default:
-        targetCssPx = isMobile ? 19 : 25.5;
-        break;
-    }
-
-    // Clamp to keep handwriting unmistakably legible on phones
-    if (isMobile) {
-      targetCssPx = clamp(targetCssPx, 18.5, 23);
-    } else {
-      targetCssPx = clamp(targetCssPx, 18, 36);
-    }
-
-    // Account for Kalam slightly larger x-height than Caveat
-    const fontSize = Math.round(targetCssPx * pxPerCssPx);
-    const headingFontSize = Math.round(fontSize * 1.18);
-
-    // Margins: leave room for the bound petrol-teal spine (~8.5% left) and right breathing room
-    const baseMarginLeft = widthPx * 0.092;
-    const baseMarginRight = widthPx * 0.925;
-    const replyShift = widthPx * 0.11;
-
-    const baseLinePitch =
-      page.layoutStyle === 'spaced'
-        ? fontSize * 1.62
-        : page.layoutStyle === 'cover-align'
-          ? fontSize * 1.5
-          : page.layoutStyle === 'sparse-final'
-            ? fontSize * 1.72
-            : page.layoutStyle === 'spoken-close'
-              ? fontSize * 1.52
-              : fontSize * 1.42;
-
-    const lineSpacing = Math.max(fontSize * 1.28, baseLinePitch * clamp(page.spacingMultiplier || 1, 0.9, 1.85));
-
-    const ctx = this.measureCtx;
-    const visualLines: VisualLineLayout[] = [];
-    const nonBlankLines = page.lines.filter((l) => !l.isBlank && l.text.trim().length > 0);
-
-    // Measure wrapped lines first so we can vertically balance the sheet gracefully
-    interface DraftSubLine {
-      line: LyricLine;
-      subLineIndex: number;
-      words: VisualWordSpan[];
-      width: number;
-      leftX: number;
-      fontSpec: ReturnType<typeof getFontSpec>;
-      fontSize: number;
-      start_s: number;
-      end_s: number;
-    }
-
-    const drafts: DraftSubLine[] = [];
-
-    for (let li = 0; li < page.lines.length; li++) {
-      const line = page.lines[li];
-      if (line.isBlank || line.words.length === 0) {
-        if (nonBlankLines.length > 0 && li > 0 && li < page.lines.length - 1) {
-          // Stanza break marker — keep small breathing room in draft stream
-          drafts.push({
-            line,
-            subLineIndex: 0,
-            words: [],
-            width: 0,
-            leftX: baseMarginLeft,
-            fontSpec: getFontSpec(line.voice, fontsFailed),
-            fontSize,
-            start_s: line.start_s,
-            end_s: line.end_s,
-          });
-        }
-        continue;
-      }
-
-      const fontSpec = getFontSpec(line.voice, fontsFailed, false);
-      const effectiveFontSize =
-        line.voice === 'male'
-          ? Math.max(isMobile ? Math.round(18 * pxPerCssPx) : 0, Math.round(fontSize * 0.91))
-          : fontSize;
-      ctx.font = `${fontSpec.weight} ${effectiveFontSize}px ${fontSpec.cssFamily}`;
-
-      const leftX =
-        line.marginStyle === 'reply'
-          ? baseMarginLeft + replyShift
-          : line.marginStyle === 'centered-whisper'
-            ? baseMarginLeft + widthPx * 0.05
-            : baseMarginLeft;
-      const maxLineWidth = Math.max(widthPx * 0.35, baseMarginRight - leftX);
-
-      const spaceAdvance = ctx.measureText(' ').width * (line.voice === 'male' ? 1.05 : 1.0);
-
-      let currentWords: VisualWordSpan[] = [];
-      let cursorX = 0;
-      let subIdx = 0;
-
-      const flushSubLine = () => {
-        if (currentWords.length === 0) return;
-        const totalW = Math.max(0, currentWords[currentWords.length - 1].x + currentWords[currentWords.length - 1].width);
-        const startS = currentWords[0].word.start_s;
-        const endS = currentWords[currentWords.length - 1].word.end_s;
-        const lineLeft =
-          line.marginStyle === 'centered-whisper'
-            ? clamp(leftX + (maxLineWidth - totalW) * 0.45, baseMarginLeft, baseMarginRight - totalW)
-            : leftX;
-
-        drafts.push({
-          line,
-          subLineIndex: subIdx,
-          words: currentWords,
-          width: totalW,
-          leftX: lineLeft,
-          fontSpec,
-          fontSize: effectiveFontSize,
-          start_s: startS,
-          end_s: endS,
-        });
-        subIdx++;
-        currentWords = [];
-        cursorX = 0;
-      };
-
-      for (let wi = 0; wi < line.words.length; wi++) {
-        const w = line.words[wi];
-        const tight = w.cueTag === 'run-together';
-        const measured = ctx.measureText(w.text).width * (tight ? 0.91 : 1.0);
-        const gap =
-          currentWords.length === 0
-            ? 0
-            : tight
-              ? spaceAdvance * 0.38
-              : spaceAdvance;
-
-        if (currentWords.length > 0 && cursorX + gap + measured > maxLineWidth) {
-          flushSubLine();
-        }
-
-        const xPos = currentWords.length === 0 ? 0 : cursorX + gap;
-        const seedBase = (page.burnSeed * 131 + line.lineIndex * 37 + wi * 17) >>> 0;
-        const jitter = (hash2D(wi, line.lineIndex, seedBase) - 0.5) * (effectiveFontSize * 0.032);
-        const tilt = (hash2D(line.lineIndex, wi, seedBase + 13) - 0.5) * 0.015;
-
-        currentWords.push({
-          word: w,
-          x: xPos,
-          width: measured,
-          height: effectiveFontSize,
-          baselineJitter: jitter,
-          tiltRad: tilt,
-          tightSpacing: tight,
-        });
-        cursorX = xPos + measured;
-      }
-
-      flushSubLine();
-    }
-
-    // Compute total vertical stack height and place cleanly on the sheet
-    const headingReserve = page.heading ? headingFontSize * 2.15 : 0;
-    let totalUnits = 0;
-    for (let i = 0; i < drafts.length; i++) {
-      const d = drafts[i];
-      totalUnits += d.words.length === 0 ? 0.62 : Math.max(0.95, d.line.spacingMultiplier || 1);
-    }
-
-    const blockHeight = Math.max(lineSpacing, (totalUnits - 0.2) * lineSpacing) + headingReserve;
-    const minTop = heightPx * 0.13;
-    const maxTop = heightPx * 0.32;
-
-    let startY: number;
-    if (page.layoutStyle === 'sparse-final') {
-      // Minimal lines placed cleanly in generous center-lower-mid space of an almost-blank sheet
-      startY = clamp(heightPx * 0.54 - blockHeight * 0.25, heightPx * 0.36, heightPx * 0.66);
-    } else if (page.layoutStyle === 'cover-align') {
-      startY = clamp(heightPx * 0.44 - blockHeight * 0.35, heightPx * 0.28, heightPx * 0.54);
-    } else {
-      startY = clamp((heightPx - blockHeight) * 0.44 + lineSpacing * 0.65, minTop + headingReserve, maxTop + headingReserve);
-    }
-
-    // Ensure final line leaves generous lower margin if room allows
-    const bottomRoomLimit = heightPx * 0.9;
-    if (startY + blockHeight - headingReserve > bottomRoomLimit) {
-      startY = Math.max(minTop + headingReserve * 0.7, bottomRoomLimit - (blockHeight - headingReserve));
-    }
-
-    const headingBaselineY = startY - headingReserve * 0.78;
-    const headingX = baseMarginLeft;
-
-    let cursorY = startY;
-    const baselinesY: number[] = [];
-
-    for (let i = 0; i < drafts.length; i++) {
-      const d = drafts[i];
-      if (d.words.length === 0) {
-        cursorY += lineSpacing * 0.56;
-        continue;
-      }
-
-      const baselineY = cursorY;
-      baselinesY.push(baselineY);
-
-      const lineSeed = (Math.floor(page.burnSeed * 1000) + d.line.lineIndex * 101 + d.subLineIndex * 313) >>> 0;
-
-      // Convert word X offsets to full page coordinates
-      const absWords: VisualWordSpan[] = d.words.map((w) => ({
-        ...w,
-        x: d.leftX + w.x,
-      }));
-
-      visualLines.push({
-        lineKey: `${pageKey}:L${d.line.lineIndex}:S${d.subLineIndex}`,
-        lineIndex: d.line.lineIndex,
-        subLineIndex: d.subLineIndex,
-        voice: d.line.voice,
-        marginStyle: d.line.marginStyle,
-        x: d.leftX,
-        baselineY,
-        width: d.width,
-        fontSize: d.fontSize,
-        fontFamily: d.fontSpec.cssFamily,
-        fontWeight: d.fontSpec.weight,
-        start_s: d.start_s,
-        end_s: d.end_s,
-        words: absWords,
-        isBlank: false,
-        preserveLine: Boolean(d.line.preserveLine),
-        seed: lineSeed,
-      });
-
-      const stepMult =
-        d.subLineIndex > 0 ? 1.0 : Math.max(0.95, Math.min(1.5, d.line.spacingMultiplier || 1));
-      cursorY += lineSpacing * stepMult;
-    }
-
-    let minRenderedFontSize = fontSize;
-    for (let i = 0; i < drafts.length; i++) {
-      if (drafts[i].words.length > 0) {
-        minRenderedFontSize = Math.min(minRenderedFontSize, drafts[i].fontSize);
-      }
-    }
-    const effectiveMinLyricCssPx = minRenderedFontSize / pxPerCssPx;
-
-    const layout: PageLayout = {
-      pageKey,
-      widthPx,
-      heightPx,
-      viewportWidth,
-      fontSize,
-      headingFontSize,
-      headingText: page.heading,
-      headingX,
-      headingBaselineY,
-      lineSpacing,
-      marginLeft: baseMarginLeft,
-      marginRight: baseMarginRight,
-      visualLines,
-      baselinesY,
-      minLyricCssPx: effectiveMinLyricCssPx,
-      fontsFailed,
-    };
-
+    const layout = fitPage(this.measureCtx, page, pageKey, widthPx, heightPx, viewportWidth, fontsFailed, getFontSpec);
     // Keep layout cache bounded (LRU-like eviction)
     if (this.layoutCache.size > 16) {
       const oldest = this.layoutCache.keys().next().value;
@@ -909,60 +567,14 @@ export class PageTextureRenderer {
     return layout;
   }
 
-  /**
-   * Builds a fine quantization key so Three.js only re-uploads the canvas texture
-   * when highlighter progress, drying state, cue intensities, or active page actually change.
-   */
-  private buildDirtyKey(
-    layout: PageLayout,
-    trackTime: number,
-    cueState: CueState,
-    qualityTier: QualityTier
-  ): string {
-    const parts: string[] = [
-      layout.pageKey,
-      `${layout.widthPx}x${layout.heightPx}`,
-      `vw${Math.round(layout.viewportWidth)}`,
-      qualityTier,
-      `f${layout.fontsFailed ? 1 : 0}`,
-      `eo${roundQ(cueState.embossOpeningAmount).toFixed(2)}`,
-      `ea${roundQ(cueState.embossApologyAmount).toFixed(2)}`,
-      `ss${roundQ(cueState.splitScreenLineAlpha).toFixed(2)}`,
-      `td${roundQ(cueState.teardropAlpha).toFixed(2)}`,
-      `hc${cueState.hesitateCallActive ? 1 : 0}`,
-      `sg${cueState.spacebarGapActive ? 1 : 0}`,
-      `mv${cueState.isMaleVoiceSection ? 1 : 0}`,
-    ];
-
-    for (let i = 0; i < layout.visualLines.length; i++) {
-      const vl = layout.visualLines[i];
-      const dryQ = Math.round(computeHighlighterDrying(trackTime, vl.end_s, false).dryT * 28);
-      const protectOn = trackTime < vl.end_s + 1.35 ? 2 : trackTime < vl.end_s + 1.65 ? 1 : 0;
-
-      // Quantize active word sweep finely (1/120) so sweeps stay silky without redundant draws
-      let activeWordCode = '0';
-      if (trackTime >= vl.start_s - 0.05 && trackTime <= vl.end_s + 0.15) {
-        const wCodes: string[] = [];
-        for (let wi = 0; wi < vl.words.length; wi++) {
-          const w = vl.words[wi].word;
-          const p = computeWordSweepProgress(w, trackTime, cueState.hesitateCallActive).progress;
-          wCodes.push(Math.round(p * 120).toString(36));
-        }
-        activeWordCode = wCodes.join('.');
-      } else if (trackTime > vl.end_s + 0.15) {
-        activeWordCode = 'F';
-      }
-
-      parts.push(`${i}:${activeWordCode}:${dryQ}:${protectOn}`);
-    }
-
-    return parts.join('|');
+  private buildDirtyKey(layout: PageLayout, cue: CueState): string {
+    return [
+      layout.pageKey, layout.widthPx, layout.heightPx, layout.viewportWidth, layout.fontsFailed,
+      roundQ(cue.embossOpeningAmount, 0.035), roundQ(cue.embossApologyAmount, 0.025),
+      roundQ(cue.teardropAlpha, 0.015),
+    ].join('|');
   }
 
-  /**
-   * Renders the synchronized `colorTexture` and `protectTexture` for the active sheet.
-   * Automatically skips redrawing if nothing visually changed.
-   */
   public render(params: PageRenderParams): PageTextureUpdateResult {
     const {
       page,
@@ -983,7 +595,16 @@ export class PageTextureRenderer {
     this.lastLayout = layout;
     this.lastMinLyricCssPx = layout.minLyricCssPx;
 
-    const dirtyKey = this.buildDirtyKey(layout, trackTime, cueState, qualityTier);
+    // The mask can change while the ink and paper stay perfectly still.
+    const protectKey = layout.pageKey + ':' + layout.visualLines.map(l =>
+      Math.round(clamp((l.end_s + 1.65 - trackTime) / 0.30, 0, 1) * 18)
+    ).join('.');
+    if (protectKey !== this.lastProtectKey) {
+      this.drawProtectMask(this.protectCtx, layout, trackTime);
+      this.protectTexture.needsUpdate = true;
+      this.lastProtectKey = protectKey;
+    }
+    const dirtyKey = this.buildDirtyKey(layout, cueState);
     if (
       dirtyKey === this.lastRenderKey &&
       this.colorCanvas.width === w &&
@@ -1018,11 +639,8 @@ export class PageTextureRenderer {
       this.colorTexture.anisotropy = aniso;
     }
 
-    this.drawPageColor(this.colorCtx, layout, page, trackTime, cueState);
-    this.drawProtectMask(this.protectCtx, layout, trackTime);
-
+    this.drawPageColor(this.colorCtx, layout, page, cueState);
     this.colorTexture.needsUpdate = true;
-    this.protectTexture.needsUpdate = true;
     this.lastRenderKey = dirtyKey;
     this.renderCount++;
 
@@ -1036,28 +654,16 @@ export class PageTextureRenderer {
     };
   }
 
-  /**
-   * Layers the authentic physical journal sheet:
-   * 1. Warm handmade cotton/linen paper grain
-   * 2. Shallow blue-gray ruled lines aligned with actual baselines
-   * 3. Faint embossed opening indentations
-   * 4. Embossed "I'm sorry" pressure marks
-   * 5. Optional vertical split-screen hairline rule
-   * 6. Optional capillary ink-bled teardrop stain
-   * 7. Multiplied chisel-tip highlighter buffer (STRICTLY BEFORE ink!)
-   * 8. Crisp handwritten ink with subtle per-word organic micro-variation
-   */
   private drawPageColor(
     ctx: CanvasRenderingContext2D,
     layout: PageLayout,
     page: LyricPage,
-    trackTime: number,
     cueState: CueState
   ): void {
     const { widthPx: w, heightPx: h } = layout;
 
     // 1. Cached warm handmade cotton/linen paper base
-    const basePaper = getPaperBaseCanvas(w, h, page.burnSeed);
+    const basePaper = getPaperBaseCanvas();
     ctx.drawImage(basePaper, 0, 0, w, h);
 
     // 2. Shallow blue-gray ruled lines aligned directly beneath handwriting baselines
@@ -1067,7 +673,7 @@ export class PageTextureRenderer {
       baselinesY: layout.baselinesY,
       lineSpacing: layout.lineSpacing,
       seed: page.burnSeed,
-      alpha: 0.31,
+      alpha: 0.385,
       drawMarginLine: false,
     });
 
@@ -1088,12 +694,7 @@ export class PageTextureRenderer {
       );
     }
 
-    // 5. Hairline vertical split-screen rule
-    if (cueState.splitScreenLineAlpha > 0.01) {
-      drawSplitScreenHairline(ctx, w, h, cueState.splitScreenLineAlpha);
-    }
-
-    // 6. Capillary ink-bled teardrop stain (inspired by Dear-Anyone.jpg & I-Wrote-You-Here-Instead.jpg)
+    // Capillary ink-bled teardrop stain (inspired by Dear-Anyone.jpg & I-Wrote-You-Here-Instead.jpg)
     if (cueState.teardropAlpha > 0.01) {
       let anchor: { x: number; y: number } | undefined;
       if (layout.visualLines.length > 0) {
@@ -1106,35 +707,7 @@ export class PageTextureRenderer {
       drawTeardropStain(ctx, w, h, cueState.teardropAlpha, page.burnSeed, anchor);
     }
 
-    // 7. Translucent multiplied chisel-tip highlighter layer (BEFORE black ink!)
-    const strokeLines: HighlighterStrokeLine[] = layout.visualLines.map((vl) => ({
-      lineKey: vl.lineKey,
-      seed: vl.seed,
-      x: vl.x,
-      baselineY: vl.baselineY,
-      fontSize: vl.fontSize,
-      width: vl.width,
-      start_s: vl.start_s,
-      end_s: vl.end_s,
-      ribbonTopOffset: vl.fontSize * (vl.voice === 'male' ? 0.58 : 0.52),
-      ribbonBottomOffset: vl.fontSize * (vl.voice === 'male' ? 0.16 : 0.2),
-      words: vl.words.map((ws) => ({
-        word: ws.word,
-        x: ws.x,
-        width: ws.width,
-        progress: 0,
-        elapsedAfterEnd: trackTime - ws.word.end_s,
-      })),
-    }));
-
-    const toothCanvas = getPaperToothMask(w, h);
-    paintHighlighterLayer(ctx, w, h, strokeLines, toothCanvas, {
-      trackTime,
-      hesitateCallActive: cueState.hesitateCallActive,
-      spacebarGapActive: cueState.spacebarGapActive,
-    });
-
-    // 8. Optional script heading for first sheet of a track
+    // Optional script heading for first sheet of a track
     if (layout.headingText) {
       const hFont = getFontSpec('female', layout.fontsFailed, true);
       ctx.save();
@@ -1146,7 +719,7 @@ export class PageTextureRenderer {
       ctx.restore();
     }
 
-    // 9. Crisp handwritten dark charcoal ink ON TOP of the multiplied highlighter
+    // Separate handwriting and ink pressure for each voice.
     ctx.save();
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
@@ -1273,7 +846,7 @@ export class PageTextureRenderer {
     const canvas = createOffscreenCanvas(w, h);
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const basePaper = getPaperBaseCanvas(w, h, page.burnSeed + 1.37);
+      const basePaper = getPaperBaseCanvas();
       ctx.drawImage(basePaper, 0, 0, w, h);
 
       const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
@@ -1330,91 +903,27 @@ export class PageTextureRenderer {
     const w = Math.max(256, Math.round(widthPx));
     const h = Math.max(256, Math.round(heightPx));
     const pageKey = this.getPageCacheKey(page);
+    const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
+    if (!this.outgoingProtect) {
+      this.outgoingProtect = new THREE.CanvasTexture(createOffscreenCanvas(PROTECT_SIZE, PROTECT_SIZE));
+      this.outgoingProtect.generateMipmaps = false;
+      this.outgoingProtect.minFilter = THREE.LinearFilter;
+    }
+    this.drawProtectMask(this.outgoingProtect.image.getContext('2d')!, layout, trackTime);
+    this.outgoingProtect.needsUpdate = true;
     const cacheKey = `out:${pageKey}:${w}x${h}:vw${Math.round(viewportWidth)}:${qualityTier}:${this.fontsFailed ? 'fb' : 'ok'}`;
 
     const cached = this.underSheetCache.get(cacheKey);
     if (cached) {
       this.underSheetCache.delete(cacheKey);
       this.underSheetCache.set(cacheKey, cached);
-      return { colorTexture: cached, protectTexture: this.protectTexture };
+      return { colorTexture: cached, protectTexture: this.outgoingProtect };
     }
 
     const canvas = createOffscreenCanvas(w, h);
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const basePaper = getPaperBaseCanvas(w, h, page.burnSeed);
-      ctx.drawImage(basePaper, 0, 0, w, h);
-
-      const layout = this.getLayout(page, w, h, viewportWidth, viewportHeight);
-      drawRuledLines(ctx, {
-        width: w,
-        height: h,
-        baselinesY: layout.baselinesY,
-        lineSpacing: layout.lineSpacing,
-        seed: page.burnSeed,
-        alpha: 0.31,
-      });
-
-      if (cueState.embossOpeningAmount > 0.01) {
-        drawEmbossedOpeningLoops(ctx, w, h, cueState.embossOpeningAmount, page.burnSeed);
-      }
-
-      // Draw settled final highlighter strokes at end of outgoing page
-      const settledTime = Math.max(trackTime, page.displayEnd_s);
-      const tooth = getPaperToothMask(w, h);
-      const strokeLines: HighlighterStrokeLine[] = layout.visualLines.map((vl) => ({
-        lineKey: vl.lineKey,
-        seed: vl.seed,
-        x: vl.x,
-        baselineY: vl.baselineY,
-        fontSize: vl.fontSize,
-        width: vl.width,
-        start_s: vl.start_s,
-        end_s: vl.end_s,
-        ribbonTopOffset: vl.fontSize * (vl.voice === 'male' ? 0.58 : 0.52),
-        ribbonBottomOffset: vl.fontSize * (vl.voice === 'male' ? 0.16 : 0.2),
-        words: vl.words.map((ws) => ({
-          word: ws.word,
-          x: ws.x,
-          width: ws.width,
-          progress: 1,
-          elapsedAfterEnd: Math.max(0, settledTime - ws.word.end_s),
-        })),
-      }));
-      paintHighlighterLayer(ctx, w, h, strokeLines, tooth, {
-        trackTime: settledTime,
-        hesitateCallActive: false,
-        spacebarGapActive: false,
-      });
-
-      // Heading if page 0
-      if (layout.headingText) {
-        const headingFont = getFontSpec(page.voice, this.fontsFailed, true);
-        ctx.save();
-        ctx.font = `${headingFont.weight} ${layout.headingFontSize}px ${headingFont.cssFamily}`;
-        ctx.fillStyle = PAPER_PALETTE.inkFemale;
-        ctx.globalAlpha = 0.88;
-        ctx.textBaseline = 'alphabetic';
-        ctx.fillText(layout.headingText, layout.headingX, layout.headingBaselineY);
-        ctx.restore();
-      }
-
-      // Crisp dark handwritten ink
-      for (const vl of layout.visualLines) {
-        if (vl.isBlank || vl.words.length === 0) continue;
-        ctx.save();
-        ctx.font = `${vl.fontWeight} ${vl.fontSize}px ${vl.fontFamily}`;
-        ctx.fillStyle = vl.voice === 'male' ? '#192028' : '#15191d';
-        ctx.textBaseline = 'alphabetic';
-        for (const vw of vl.words) {
-          ctx.save();
-          ctx.translate(vl.x + vw.x, vl.baselineY + vw.baselineJitter);
-          ctx.rotate(vw.tiltRad);
-          ctx.fillText(vw.word.text, 0, 0);
-          ctx.restore();
-        }
-        ctx.restore();
-      }
+      this.drawPageColor(ctx, layout, page, cueState);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -1437,7 +946,7 @@ export class PageTextureRenderer {
       this.underSheetCache.delete(oldestKey);
     }
 
-    return { colorTexture: tex, protectTexture: this.protectTexture };
+    return { colorTexture: tex, protectTexture: this.outgoingProtect };
   }
 
   public getColorTexture(): THREE.CanvasTexture {
@@ -1468,7 +977,7 @@ export class PageTextureRenderer {
     }
     this.underSheetCache.clear();
     this.layoutCache.clear();
-    clearHighlighterBuffers();
+    this.outgoingProtect?.dispose();
     clearPaperGrainCaches();
     this.lastRenderKey = '';
     this.lastLayout = null;

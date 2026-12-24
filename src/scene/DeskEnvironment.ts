@@ -1,32 +1,26 @@
 import * as THREE from 'three';
+// Walnut Veneer 02, Jenelle van Heerden / Poly Haven, CC0.
+// https://polyhaven.com/a/walnut_veneer_02 — 2K diffuse map encoded locally as WebP.
+import walnutUrl from './walnut.webp';
 
 const DESK_VERTEX_SHADER = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vWorldPos;
-varying vec3 vLocalPos;
-
+varying vec2 vDesk;
+varying vec3 vWorld;
 void main() {
-  vUv = uv;
-  vLocalPos = position;
+  vDesk = position.xy;
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
+  vWorld = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
 const DESK_FRAGMENT_SHADER = /* glsl */ `
-uniform sampler2D uAlbedoMap;
-uniform sampler2D uBumpMap;
-uniform sampler2D uRoughMap;
-uniform float uSunShaftAngle;
-uniform float uWarmth;
-uniform float uAmbientCoolness;
-uniform float uTime;
-uniform float uHdrPipeline;
-
-varying vec2 vUv;
-varying vec3 vWorldPos;
-varying vec3 vLocalPos;
+uniform sampler2D uWood;
+uniform float uLoaded;
+uniform float uSunShaftAngle, uWarmth, uAmbientCoolness, uTime;
+uniform vec2 uBook;
+varying vec2 vDesk;
+varying vec3 vWorld;
 
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -62,259 +56,109 @@ float sdRoundedBox(vec2 p, vec2 b, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+
 void main() {
-  // Tile organic walnut grain smoothly across the large desk surface without visible seams
-  vec2 tiledUv = vUv * vec2(3.6, 2.55);
-  vec3 albedo = texture2D(uAlbedoMap, tiledUv).rgb;
-  float rough = texture2D(uRoughMap, tiledUv).r;
+  vec2 p = vDesk;
+  // A single large cut of satin-finished walnut. The photograph carries the grain
+  // and vessel detail, so highlights can stay small and soft, even in close-up.
+  vec2 st = mat2(.998,.060,-.060,.998) * p / 11.0 + vec2(.42, .46);
+  vec3 wood = mix(vec3(.35, .211, .13), texture2D(uWood, st).rgb, uLoaded);
+  vec3 pigment = pow(max(wood,vec3(.001)),vec3(1.48,1.53,1.52));
+  vec2 relief = vec2(dFdx(wood.r), dFdy(wood.r));
+  vec3 N = normalize(vec3(-relief * .94, 1.0));
+  vec3 V = normalize(cameraPosition - vWorld);
+  float a = abs(uSunShaftAngle);
+  a = a < .25 ? .62 : a;
+  vec2 L = vec2(cos(a), sin(a));
+  vec2 across = vec2(-L.y,L.x);
+  float u = dot(p,L);
+  float v = dot(p,across) + .09;
 
-  // Finite-difference wood pore & grain bump normal
-  float eps = 0.0022;
-  float hC = texture2D(uBumpMap, tiledUv).r;
-  float hX = texture2D(uBumpMap, tiledUv + vec2(eps, 0.0)).r;
-  float hY = texture2D(uBumpMap, tiledUv + vec2(0.0, eps)).r;
-  vec3 N = normalize(vec3((hC - hX) * 1.85, (hC - hY) * 1.85, 1.0));
+  // Penumbra of window jambs and a slow, out-of-focus leaf canopy.
+  float breeze = sin(.255*uTime)*.065 + sin(.63*uTime)*.024;
+  float leaves = fbm3(p * vec2(1.15, 1.72) + vec2(breeze, breeze*.31));
+  float spill = 1.0 - smoothstep(.8, 3.3, abs(v));
+  float mainPane = 1.0 - smoothstep(.73, 1.29, abs(v + .16*(leaves-.5)));
+  float sidePane = 1.0 - smoothstep(.28,.59,abs(v + 1.80));
+  float canopy = mix(.32,1.,smoothstep(.23,.55,leaves));
+  float sun = (mainPane + .48*sidePane) * mix(canopy,1.,.24) * smoothstep(-5.4,4.,u);
+  vec3 ambient = mix(vec3(.053,.088,.15),vec3(.026,.063,.125),uAmbientCoolness);
+  vec3 warm = mix(vec3(.56,.49,.41),vec3(1.01,.71,.42),uWarmth);
+  vec3 light = ambient + warm * (sun * .57 + spill * .045);
+  vec3 reflected = reflect(-V,N);
+  float gloss = exp(-10.5 * pow(length(reflected.xy-vec2(.48,.18)),2.));
+  vec3 col = pigment * light;
+  col += warm * (gloss * (.010 + .037 * sun) + .003*spill);
+  col += vec3(.0014,.0035,.0055) * (1. + .68*gloss);
 
-  // Diagonal warm amber sunbeam matching the journal's upper-right -> lower-left shaft
-  float sunRad = abs(uSunShaftAngle);
-  if (sunRad < 0.25) sunRad = 0.62;
-  vec2 beamAxis = vec2(cos(sunRad), sin(sunRad));
-  vec2 beamPerp = vec2(-beamAxis.y, beamAxis.x);
-
-  // Use desk world-local coords (journal spans roughly [-2.0, 2.0] x [-2.0, 2.0])
-  vec2 p = vLocalPos.xy + vec2(0.4, 0.0);
-  vec2 beamOrigin = vec2(0.25, 0.22);
-  float perpDist = dot(p - beamOrigin, beamPerp);
-  float alongDist = dot(p - beamOrigin, beamAxis);
-
-  // Subtle living window-foliage dapple moving lazily when uTime > 0
-  float sway = uTime * 0.045;
-  float dapple = (fbm3(p * 0.52 + vec2(sway, -sway * 0.62)) - 0.5) * 0.55;
-  float beamWidth = 2.05;
-  float shaftCore = 1.0 - smoothstep(beamWidth * 0.36, beamWidth * 1.25, abs(perpDist + dapple));
-  float alongFade = smoothstep(-7.5, 4.5, alongDist) * (0.76 + 0.24 * smoothstep(-2.0, 5.5, p.x));
-  float sunShaft = clamp(shaftCore * (0.55 + 0.45 * alongFade), 0.0, 1.0);
-
-  // Secondary gentle wide warm bounce extending past top-right & bottom edges
-  float widePool = 1.0 - smoothstep(1.2, 5.6, abs(perpDist - 0.25));
-  float edgeGlow = widePool * 0.28 * clamp(uWarmth, 0.0, 1.0);
-
-  // Midnight-petrol shadow ambient vs warm oiled-walnut amber sunlight
-  vec3 coolAmbient = mix(vec3(0.11, 0.16, 0.18), vec3(0.075, 0.13, 0.155), clamp(0.55 + uAmbientCoolness * 0.45, 0.0, 1.0));
-  vec3 warmBeam = mix(vec3(0.95, 0.66, 0.36), vec3(1.22, 0.82, 0.42), clamp(uWarmth, 0.0, 1.0));
-
-  vec3 L = normalize(vec3(beamAxis.x * 0.72 + 0.20, beamAxis.y * 0.68 + 0.16, 0.54));
-  vec3 V = normalize(cameraPosition - vWorldPos);
-  vec3 H = normalize(L + V);
-
-  float ndl = max(dot(N, L), 0.0);
-  // Satin oil sheen specular along the walnut grain (soft broad highlight inside sunbeam)
-  float specExp = mix(24.0, 64.0, 1.0 - rough);
-  float spec = pow(max(dot(N, H), 0.0), specExp) * (1.0 - rough * 0.68);
-  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.0);
-
-  // Grounded soft contact shadow cast by the thick journal book down-left onto the walnut
-  vec2 bookCenter = vec2(-0.18, -0.06);
-  vec2 bookHalf = vec2(2.14, 1.98);
-  float bookDist = sdRoundedBox(p - bookCenter, bookHalf, 0.22);
-  float castShadow = 1.0 - smoothstep(-0.22, 0.88, bookDist);
-  float tightAO = 1.0 - smoothstep(-0.08, 0.26, sdRoundedBox(p - vec2(-0.06, -0.02), vec2(2.08, 1.96), 0.18));
-  float bookShadow = clamp(1.0 - max(castShadow * 0.76, tightAO * 0.86), 0.14, 1.0);
-
-  // Gentle vignette toward far outer studio edges so desk recedes seamlessly into midnight petrol
-  float edgeDist = length((vLocalPos.xy) / vec2(12.5, 8.8));
-  float vignette = 1.0 - smoothstep(0.45, 1.28, edgeDist) * 0.62;
-
-  vec3 lighting = coolAmbient * (0.68 + 0.45 * ndl) + warmBeam * ((sunShaft * 0.72 + edgeGlow) * (0.48 + 0.62 * ndl));
-  vec3 specCol = mix(vec3(0.32, 0.48, 0.52), vec3(1.18, 0.86, 0.50), sunShaft) * spec * (0.08 + 0.24 * sunShaft);
-  vec3 rimSheen = vec3(0.14, 0.28, 0.30) * fresnel * (1.0 - sunShaft) * 0.12;
-
-  vec3 col = (albedo * lighting + specCol + rimSheen) * bookShadow * vignette;
-
-  gl_FragColor = vec4(col, 1.0);
-  if (uHdrPipeline < 0.5) {
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
+  // The cover and the open spine have different footprints. Contact stays
+  // pinned to the boards while the long shadow follows the sun direction.
+  vec2 halfBook = vec2(2.02 + uBook.y*.5, 2.03*uBook.x);
+  vec2 center = vec2(-uBook.y*.5,0.);
+  float radius = p.x > 0. && p.y > 0. ? .33 : .075;
+  float ao = sdRoundedBox(p-center,halfBook,radius);
+  float castD = sdRoundedBox(p-center+L*.38,halfBook,radius+.055);
+  col *= .17 + .83 * smoothstep(-.09,.24,ao);
+  col *= mix(.28,.54,1.-mainPane) + mix(.72,.46,1.-mainPane)*smoothstep(-.09,.18,castD);
+  // Flag the outer edges to keep the journal brightest in the scene.
+  col *= 1.0 - .70 * smoothstep(2.45, 5.0, length(p*vec2(.92,1.18)));
+  col *= 1.0 - .79 * smoothstep(4.8, 9., length(p));
+  gl_FragColor = vec4(col, 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
-function detRand(i: number, salt: number): number {
-  const x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453123;
-  return x - Math.floor(x);
-}
+// The desk sits below the book boards and the two sleeves rest just above it.
+export const DESK_Z = -0.58;
 
-/**
- * Generates seamless-feel 1024x1024 oiled-walnut woodgrain albedo, bump, and roughness
- * procedural canvases (rich dark espresso-walnut #121b1e / #1c140e with wavy grain & pores).
- */
-function buildWalnutTextures(): {
-  albedo: THREE.CanvasTexture;
-  bump: THREE.CanvasTexture;
-  roughness: THREE.CanvasTexture;
-} {
-  const size = 1024;
-  const albedoC = document.createElement('canvas');
-  const bumpC = document.createElement('canvas');
-  const roughC = document.createElement('canvas');
-  albedoC.width = bumpC.width = roughC.width = size;
-  albedoC.height = bumpC.height = roughC.height = size;
-
-  const aCtx = albedoC.getContext('2d')!;
-  const bCtx = bumpC.getContext('2d')!;
-  const rCtx = roughC.getContext('2d')!;
-
-  const aImg = aCtx.createImageData(size, size);
-  const bImg = bCtx.createImageData(size, size);
-  const rImg = rCtx.createImageData(size, size);
-
-  const aData = aImg.data;
-  const bData = bImg.data;
-  const rData = rImg.data;
-
-  // Multi-plank subtle tonal variations across vertical axis for authentic tabletop
-  const plankCount = 4;
-  const plankH = size / plankCount;
-
-  // Fast periodic trig-based grain synthesis for crisp 1024x1024 tiling in ~25ms
-  for (let y = 0; y < size; y++) {
-    const plankIdx = Math.floor(y / plankH);
-    const py = (y % plankH) / plankH;
-    const plankTint = (detRand(plankIdx, 11) - 0.5) * 0.14;
-    const plankPhase = detRand(plankIdx, 23) * Math.PI * 2;
-    const seamDist = Math.min(py, 1 - py);
-    const seamDark = seamDist < 0.008 ? 0.45 + 0.55 * (seamDist / 0.008) : 1.0;
-
-    // Slight knot locus per plank
-    const knotX = 0.22 + detRand(plankIdx, 31) * 0.56;
-    const knotY = 0.30 + detRand(plankIdx, 37) * 0.40;
-    const ny = (y / size) * Math.PI * 2;
-
-    for (let x = 0; x < size; x++) {
-      const ux = x / size;
-      const nx = ux * Math.PI * 2;
-
-      // Subtle periodic organic warp along the wood fibers (horizontal boards)
-      const warp =
-        Math.sin(nx * 1.0 + plankPhase) * 0.24 +
-        Math.sin(nx * 2.0 - ny * 1.0 + plankPhase * 1.4) * 0.10 +
-        Math.cos(nx * 3.0 + ny * 2.0) * 0.045;
-
-      // Gentle cathedral-grain elliptical swirl around knot
-      const dxk = (ux - knotX) * 2.2;
-      const dyk = (py - knotY) * 1.0;
-      const kd = Math.sqrt(dxk * dxk + dyk * dyk);
-      const knotWarp = Math.exp(-kd * kd * 14.0) * 0.52 * Math.sin(kd * 28.0);
-
-      const ringCoord = (py * 9.5 + warp * 2.6 + knotWarp * 2.4 + plankIdx * 1.7);
-      const ringWave = Math.sin(ringCoord * Math.PI * 2);
-      const ringFine = Math.sin((ringCoord * 3.7 + Math.sin(nx * 4.0) * 0.18) * Math.PI * 2);
-
-      // Rich walnut fiber banding
-      const heart = Math.pow(0.5 + 0.5 * ringWave, 1.35);
-      const latewood = Math.pow(0.5 + 0.5 * ringFine, 2.2) * 0.35;
-      const fiberMicro = Math.sin(ny * 140.0 + Math.sin(nx * 12.0 + y * 0.08) * 1.8) * 0.08;
-
-      // Tiny open walnut vessel pores aligned horizontally
-      const pHash = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-      const poreNoise = pHash - Math.floor(pHash);
-      const streak = Math.sin(nx * 42.0 + y * 1.9 + plankPhase);
-      const isPore = poreNoise > 0.945 && streak > 0.35 ? (poreNoise - 0.945) * 14.0 : 0.0;
-
-      // Palette: deep espresso-walnut (#121b1e shadow undertone <-> #3a2417 oiled walnut)
-      const g = THREE.MathUtils.clamp(heart * 0.72 + latewood + fiberMicro + plankTint, 0, 1);
-      const r = THREE.MathUtils.clamp((24 + g * 58) * seamDark * (1 - isPore * 0.55), 0, 255);
-      const gr = THREE.MathUtils.clamp((22 + g * 37) * seamDark * (1 - isPore * 0.52), 0, 255);
-      const b = THREE.MathUtils.clamp((20 + g * 24) * seamDark * (1 - isPore * 0.48), 0, 255);
-
-      const bumpVal = THREE.MathUtils.clamp(
-        132 + (heart - 0.5) * 46 + (latewood - 0.16) * 32 + fiberMicro * 90 - isPore * 95 - (1 - seamDark) * 110,
-        0,
-        255,
-      );
-
-      // Satin oil finish: earlywood slightly glossier (~0.40), pores & seams matte (~0.78)
-      const roughVal = THREE.MathUtils.clamp(
-        112 + (1 - heart) * 44 + isPore * 78 + (1 - seamDark) * 80,
-        0,
-        255,
-      );
-
-      const idx = (y * size + x) * 4;
-      aData[idx] = r;
-      aData[idx + 1] = gr;
-      aData[idx + 2] = b;
-      aData[idx + 3] = 255;
-
-      bData[idx] = bumpVal;
-      bData[idx + 1] = bumpVal;
-      bData[idx + 2] = bumpVal;
-      bData[idx + 3] = 255;
-
-      rData[idx] = roughVal;
-      rData[idx + 1] = roughVal;
-      rData[idx + 2] = roughVal;
-      rData[idx + 3] = 255;
-    }
-  }
-
-  aCtx.putImageData(aImg, 0, 0);
-  bCtx.putImageData(bImg, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-
-  const albedo = new THREE.CanvasTexture(albedoC);
-  albedo.colorSpace = THREE.SRGBColorSpace;
-  albedo.wrapS = THREE.RepeatWrapping;
-  albedo.wrapT = THREE.RepeatWrapping;
-  albedo.minFilter = THREE.LinearMipmapLinearFilter;
-  albedo.magFilter = THREE.LinearFilter;
-  albedo.anisotropy = 4;
-
-  const bump = new THREE.CanvasTexture(bumpC);
-  bump.wrapS = THREE.RepeatWrapping;
-  bump.wrapT = THREE.RepeatWrapping;
-  bump.minFilter = THREE.LinearMipmapLinearFilter;
-  bump.magFilter = THREE.LinearFilter;
-
-  const roughness = new THREE.CanvasTexture(roughC);
-  roughness.wrapS = THREE.RepeatWrapping;
-  roughness.wrapT = THREE.RepeatWrapping;
-  roughness.minFilter = THREE.LinearMipmapLinearFilter;
-  roughness.magFilter = THREE.LinearFilter;
-
-  return { albedo, bump, roughness };
-}
-
-function createSoftShadowTexture(): THREE.CanvasTexture {
+function penShadow(
+  group: THREE.Group,
+  length: number,
+  radius: number,
+  angle: number,
+  disposables: Array<{ dispose: () => void }>,
+  z: number,
+): void {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 32;
+  c.width = 512;
+  c.height = 128;
   const ctx = c.getContext('2d')!;
-  const grad = ctx.createRadialGradient(64, 16, 2, 64, 16, 62);
-  grad.addColorStop(0, 'rgba(2, 5, 7, 0.72)');
-  grad.addColorStop(0.55, 'rgba(2, 5, 7, 0.28)');
-  grad.addColorStop(1, 'rgba(2, 5, 7, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 32);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  // Two blurred silhouettes, one at contact and one cast down-left.
+  const direction = 0.63 - angle;
+  for (const [blur, offset, alpha] of [
+    [7, 31, 0.74],
+    [4, 6, 0.88],
+  ]) {
+    ctx.save();
+    ctx.translate(256 - Math.cos(direction) * offset, 64 + Math.sin(direction) * offset);
+    ctx.filter = `blur(${blur}px)`;
+    ctx.fillStyle = `rgba(4, 3, 2, ${alpha})`;
+    ctx.beginPath();
+    ctx.roundRect(-202, -16, 404, 32, 16);
+    ctx.fill();
+    ctx.restore();
+  }
+  const map = new THREE.CanvasTexture(c);
+  const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, color: 0x110c05 });
+  const geo = new THREE.PlaneGeometry(length * 1.25, radius * 8);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(0, 0, z);
+  group.add(mesh);
+  disposables.push(geo, mat, map);
 }
 
 /**
  * Matte-black lacquer & brushed-brass fountain pen resting diagonally near the
  * upper-right walnut desk margin, catching warm amber sunlight on its 18k gold nib.
  */
-function createFountainPen(
-  shadowTex: THREE.CanvasTexture,
-  disposables: Array<{ dispose: () => void }>,
-): THREE.Group {
+function createFountainPen(disposables: Array<{ dispose: () => void }>): THREE.Group {
   const pen = new THREE.Group();
   pen.name = 'desk-fountain-pen';
 
   const matteBlack = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#16181a'),
-    roughness: 0.42,
+    color: new THREE.Color('#0d1519'),
+    roughness: 0.22,
     metalness: 0.14,
   });
   const satinGrip = new THREE.MeshStandardMaterial({
@@ -326,31 +170,18 @@ function createFountainPen(
     color: new THREE.Color('#d2a658'),
     emissive: new THREE.Color('#3a260a'),
     emissiveIntensity: 0.22,
-    roughness: 0.26,
-    metalness: 0.90,
+    roughness: 0.32,
+    metalness: 0.9,
   });
   const goldNibMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#f0c869'),
     emissive: new THREE.Color('#6b4810'),
-    emissiveIntensity: 0.42,
-    roughness: 0.14,
+    emissiveIntensity: 0.64,
+    roughness: 0.27,
     metalness: 0.96,
   });
   const slitMat = new THREE.MeshBasicMaterial({ color: '#0d0904' });
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.85,
-  });
-  disposables.push(matteBlack, satinGrip, brushedBrass, goldNibMat, slitMat, shadowMat);
-
-  // Soft contact shadow directly beneath the pen
-  const shGeo = new THREE.PlaneGeometry(2.35, 0.34);
-  const shMesh = new THREE.Mesh(shGeo, shadowMat);
-  shMesh.position.set(-0.04, -0.055, -0.068);
-  pen.add(shMesh);
-  disposables.push(shGeo);
+  disposables.push(matteBlack, satinGrip, brushedBrass, goldNibMat, slitMat);
 
   // Orient body along local X axis (nib pointing -X toward journal)
   const body = new THREE.Group();
@@ -397,14 +228,14 @@ function createFountainPen(
   // Subtle brushed-brass pocket clip along upper side of barrel
   const clipGeo = new THREE.BoxGeometry(0.68, 0.022, 0.018);
   const clip = new THREE.Mesh(clipGeo, brushedBrass);
-  clip.position.set(0.46, 0.082, 0.038);
+  clip.position.set(0.46, 0.041, 0.058);
   clip.rotation.z = -0.025;
   body.add(clip);
   disposables.push(clipGeo);
 
-  const clipBallGeo = new THREE.SphereGeometry(0.020, 10, 10);
+  const clipBallGeo = new THREE.SphereGeometry(0.02, 10, 10);
   const clipBall = new THREE.Mesh(clipBallGeo, brushedBrass);
-  clipBall.position.set(0.11, 0.085, 0.034);
+  clipBall.position.set(0.11, 0.048, 0.065);
   body.add(clipBall);
   disposables.push(clipBallGeo);
 
@@ -419,10 +250,10 @@ function createFountainPen(
   // Sculpted 18k gold fountain nib (beveled spade silhouette catching amber glint)
   const nibShape = new THREE.Shape();
   nibShape.moveTo(0, -0.044);
-  nibShape.quadraticCurveTo(-0.14, -0.060, -0.21, -0.042);
-  nibShape.quadraticCurveTo(-0.31, -0.020, -0.37, 0);
-  nibShape.quadraticCurveTo(-0.31, 0.020, -0.21, 0.042);
-  nibShape.quadraticCurveTo(-0.14, 0.060, 0, 0.044);
+  nibShape.quadraticCurveTo(-0.14, -0.06, -0.21, -0.042);
+  nibShape.quadraticCurveTo(-0.31, -0.02, -0.37, 0);
+  nibShape.quadraticCurveTo(-0.31, 0.02, -0.21, 0.042);
+  nibShape.quadraticCurveTo(-0.14, 0.06, 0, 0.044);
   nibShape.closePath();
 
   const nibGeo = new THREE.ExtrudeGeometry(nibShape, {
@@ -436,28 +267,66 @@ function createFountainPen(
   nibGeo.translate(0, 0, -0.006);
   const nib = new THREE.Mesh(nibGeo, goldNibMat);
   nib.position.set(-0.75, 0, 0.028);
-  nib.rotation.y = 0.08;
+  nib.rotation.y = -0.022;
+  // A slightly vaulted nib catches a narrow highlight along its length.
+  const nibVertices = nibGeo.attributes.position;
+  for (let i = 0; i < nibVertices.count; ++i) {
+    nibVertices.setZ(i, nibVertices.getZ(i) - 5.1 * nibVertices.getY(i) ** 2);
+  }
+  nibGeo.computeVertexNormals();
   body.add(nib);
+  // Twin curved chased lines on the shoulders, following the actual arch.
+  for (const side of [-1, 1]) {
+    const fluting = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(-0.788, 0.034 * side, 0.034),
+      new THREE.Vector3(-0.879, 0.041 * side, 0.029),
+      new THREE.Vector3(-1.018, 0.01 * side, 0.036),
+    );
+    const engraving = new THREE.TubeGeometry(fluting, 14, 0.0024, 5, false);
+    body.add(new THREE.Mesh(engraving, slitMat));
+    disposables.push(engraving);
+  }
   disposables.push(nibGeo);
 
   // Fine breather hole & slit detail on top of nib
   const slitGeo = new THREE.BoxGeometry(0.22, 0.0045, 0.005);
   const slit = new THREE.Mesh(slitGeo, slitMat);
-  slit.position.set(-1.01, 0, 0.036);
+  slit.position.set(-1.01, 0, 0.04);
   body.add(slit);
   disposables.push(slitGeo);
 
   const holeGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.006, 10);
   holeGeo.rotateX(Math.PI * 0.5);
   const hole = new THREE.Mesh(holeGeo, slitMat);
-  hole.position.set(-0.90, 0, 0.036);
+  hole.position.set(-0.9, 0, 0.04);
   body.add(hole);
   disposables.push(holeGeo);
 
+  // Turned ribbing around the section, thin gilt bands, and a gently worn finial.
+  for (const [x, r, width] of [
+    [-0.755, 0.064, 0.018],
+    [-0.286, 0.072, 0.013],
+    [0.837, 0.071, 0.009],
+    [0.907, 0.071, 0.017],
+  ]) {
+    const trim = new THREE.CylinderGeometry(r, r, width, 32).rotateZ(Math.PI * 0.5);
+    const ring = new THREE.Mesh(trim, brushedBrass);
+    ring.position.x = x;
+    body.add(ring);
+    disposables.push(trim);
+  }
+  const ridges = new THREE.TorusGeometry(0.057, 0.003, 6, 28).rotateY(Math.PI * 0.5);
+  for (let i = 0; i < 5; ++i) {
+    const rib = new THREE.Mesh(ridges, matteBlack);
+    rib.position.x = -0.55 + i * 0.014;
+    body.add(rib);
+  }
+  disposables.push(ridges);
   pen.add(body);
-  pen.position.set(3.15, 1.48, -0.49);
-  pen.rotation.set(0.0, 0.0, 2.38); // diagonal resting angle pointing softly toward journal
-  pen.scale.setScalar(0.92);
+  pen.position.set(2.99, 1.407, DESK_Z + 0.073);
+  pen.rotation.z = 0.911;
+  pen.scale.setScalar(0.94);
+  penShadow(pen, 2.11, 0.075, pen.rotation.z, disposables, -0.075);
 
   return pen;
 }
@@ -466,24 +335,23 @@ function createFountainPen(
  * Translucent yellow chisel highlighter barrel resting quietly in the moody
  * lower-left walnut desk shadow.
  */
-function createHighlighter(
-  shadowTex: THREE.CanvasTexture,
-  disposables: Array<{ dispose: () => void }>,
-): THREE.Group {
+function createHighlighter(disposables: Array<{ dispose: () => void }>): THREE.Group {
   const hl = new THREE.Group();
   hl.name = 'desk-yellow-highlighter';
 
-  const barrelMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#c8a832'),
+  const barrelMat = new THREE.MeshPhysicalMaterial({
+    clearcoat: 0.57,
+    clearcoatRoughness: 0.17,
+    color: new THREE.Color('#9a7e26'),
     emissive: new THREE.Color('#281f05'),
     emissiveIntensity: 0.14,
     roughness: 0.24,
     metalness: 0.05,
     transparent: true,
-    opacity: 0.80,
+    opacity: 0.86,
   });
   const innerCoreMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#e6c84d'),
+    color: new THREE.Color('#8a6810'),
     emissive: new THREE.Color('#3a2c08'),
     emissiveIntensity: 0.16,
     roughness: 0.65,
@@ -495,24 +363,11 @@ function createHighlighter(
     metalness: 0.12,
   });
   const feltTipMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#d8b93a'),
+    color: new THREE.Color('#b8941a'),
     roughness: 0.88,
     metalness: 0.0,
   });
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.72,
-  });
-  disposables.push(barrelMat, innerCoreMat, trimMat, feltTipMat, shadowMat);
-
-  // Contact shadow
-  const shGeo = new THREE.PlaneGeometry(1.85, 0.36);
-  const shMesh = new THREE.Mesh(shGeo, shadowMat);
-  shMesh.position.set(0.0, -0.05, -0.088);
-  hl.add(shMesh);
-  disposables.push(shGeo);
+  disposables.push(barrelMat, innerCoreMat, trimMat, feltTipMat);
 
   // Inner ink reservoir visible softly through translucent barrel
   const coreGeo = new THREE.CylinderGeometry(0.056, 0.056, 0.92, 14);
@@ -531,14 +386,51 @@ function createHighlighter(
   hl.add(barrel);
   disposables.push(barrelGeo);
 
-  // Dark charcoal printed brand stripe wrap
-  const stripeGeo = new THREE.CylinderGeometry(0.091, 0.092, 0.24, 18);
+  // Matte printed wrap and foil gauge mark.
+  const stripeGeo = new THREE.CylinderGeometry(0.096, 0.095, 0.37, 32);
   stripeGeo.rotateZ(Math.PI * 0.5);
   stripeGeo.scale(1.0, 1.0, 0.79);
   const stripe = new THREE.Mesh(stripeGeo, trimMat);
-  stripe.position.set(-0.02, 0, 0);
+  stripe.position.set(-0.09, 0, 0);
   hl.add(stripe);
   disposables.push(stripeGeo);
+  const label = document.createElement('canvas');
+  label.width = 384;
+  label.height = 128;
+  const ctx = label.getContext('2d')!;
+  ctx.fillStyle = '#e8d28b';
+  ctx.fillRect(12, 7, 360, 3);
+  ctx.fillRect(12, 118, 360, 3);
+  ctx.beginPath();
+  ctx.moveTo(42, 39);
+  ctx.lineTo(121, 39);
+  ctx.lineTo(91, 90);
+  ctx.lineTo(42, 90);
+  ctx.fill();
+  ctx.font = 'bold 55px Arial, sans-serif';
+  ctx.fillText('2–5 mm', 135, 84);
+  const print = new THREE.CanvasTexture(label);
+  print.colorSpace = THREE.SRGBColorSpace;
+  const ink = new THREE.MeshStandardMaterial({
+    color: 0xe3c87f,
+    map: print,
+    transparent: true,
+    roughness: 0.46,
+    metalness: 0.21,
+    depthWrite: false,
+  });
+  const gauge = new THREE.PlaneGeometry(0.346, 0.128, 1, 12);
+  const pos = gauge.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getY(i) / 0.096;
+    pos.setXYZ(i, pos.getX(i), 0.097 * Math.sin(t), 0.077 * Math.cos(t));
+  }
+  gauge.computeVertexNormals();
+  const inkMesh = new THREE.Mesh(gauge, ink);
+  inkMesh.position.x = -0.09;
+  inkMesh.renderOrder = 2;
+  hl.add(inkMesh);
+  disposables.push(gauge, ink, print);
 
   // Rear end plug
   const plugGeo = new THREE.CylinderGeometry(0.084, 0.088, 0.14, 16);
@@ -550,13 +442,20 @@ function createHighlighter(
   disposables.push(plugGeo);
 
   // Tapered front collar
-  const collarGeo = new THREE.CylinderGeometry(0.086, 0.056, 0.18, 16);
+  const collarGeo = new THREE.CylinderGeometry(0.089, 0.056, 0.18, 32);
   collarGeo.rotateZ(Math.PI * 0.5);
   collarGeo.scale(1.0, 1.0, 0.78);
   const collar = new THREE.Mesh(collarGeo, trimMat);
   collar.position.set(0.54, 0, 0);
   hl.add(collar);
   disposables.push(collarGeo);
+  for (const x of [0.45, 0.47, 0.491]) {
+    const rib = new THREE.CylinderGeometry(0.092, 0.092, 0.012, 30).rotateZ(Math.PI * 0.5).scale(1, 1, 0.78);
+    const ridge = new THREE.Mesh(rib, trimMat);
+    ridge.position.x = x;
+    hl.add(ridge);
+    disposables.push(rib);
+  }
 
   // Angled chisel felt nib peeking out
   const tipShape = new THREE.Shape();
@@ -578,74 +477,85 @@ function createHighlighter(
   hl.add(tip);
   disposables.push(tipGeo);
 
-  hl.position.set(-3.22, -1.25, -0.48);
-  hl.rotation.set(0.0, 0.0, 0.58);
-  hl.scale.setScalar(0.95);
+  const endRing = new THREE.CylinderGeometry(0.096, 0.096, 0.016, 24).rotateZ(Math.PI * 0.5);
+  endRing.scale(1, 1, 0.79);
+  const band = new THREE.Mesh(endRing, trimMat);
+  band.position.x = -0.555;
+  hl.add(band);
+  disposables.push(endRing);
+  hl.position.set(-3.31, -1.05, DESK_Z + 0.087);
+  hl.rotation.z = 0.84;
+  hl.scale.setScalar(1.16);
+  penShadow(hl, 1.47, 0.092, hl.rotation.z, disposables, -0.072);
 
   return hl;
 }
 
-/**
- * Full studio oiled-walnut desk environment extending 28x20 to seamlessly frame
- * 4K/5K ultrawide displays, complete with diagonal amber sunbeam lighting and
- * discreet peripheral stationery props (fountain pen + translucent yellow highlighter).
- */
 export class DeskEnvironment {
-  public readonly group: THREE.Group;
+  public readonly group = new THREE.Group();
+  public readonly ready: Promise<void>;
+  private readonly pen: THREE.Group;
+  private readonly marker: THREE.Group;
   private readonly deskMat: THREE.ShaderMaterial;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   constructor() {
-    this.group = new THREE.Group();
     this.group.name = 'desk-environment';
-
-    const { albedo, bump, roughness } = buildWalnutTextures();
-    this.disposables.push(albedo, bump, roughness);
-
-    const deskGeo = new THREE.PlaneGeometry(28, 20, 1, 1);
+    const deskGeo = new THREE.PlaneGeometry(40, 26);
     this.deskMat = new THREE.ShaderMaterial({
       vertexShader: DESK_VERTEX_SHADER,
       fragmentShader: DESK_FRAGMENT_SHADER,
       uniforms: {
-        uAlbedoMap: { value: albedo },
-        uBumpMap: { value: bump },
-        uRoughMap: { value: roughness },
+        uWood: { value: null },
+        uLoaded: { value: 0 },
+        uBook: { value: new THREE.Vector2(1, 0.35) },
         uSunShaftAngle: { value: -0.58 },
         uWarmth: { value: 0.85 },
-        uAmbientCoolness: { value: 0.30 },
-        uTime: { value: 0.0 },
-        uHdrPipeline: { value: 0.0 },
+        uAmbientCoolness: { value: 0.3 },
+        uTime: { value: 0 },
       },
     });
-    const deskMesh = new THREE.Mesh(deskGeo, this.deskMat);
-    deskMesh.name = 'walnut-desk-plane';
-    deskMesh.position.set(0.4, 0.0, -0.58);
-    deskMesh.renderOrder = 0;
-    this.group.add(deskMesh);
+    this.ready = new Promise<void>((resolve) => {
+      const texture = new THREE.TextureLoader().load(
+        walnutUrl,
+        () => {
+          this.deskMat.uniforms.uLoaded.value = 1;
+          resolve();
+        },
+        undefined,
+        () => resolve(),
+      );
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.anisotropy = 4;
+      this.deskMat.uniforms.uWood.value = texture;
+      this.disposables.push(texture);
+    });
+
+    const desk = new THREE.Mesh(deskGeo, this.deskMat);
+    desk.name = 'walnut-desk-plane';
+    desk.position.z = DESK_Z;
+    this.pen = createFountainPen(this.disposables);
+    this.marker = createHighlighter(this.disposables);
+    this.group.add(desk, this.pen, this.marker);
     this.disposables.push(deskGeo, this.deskMat);
+  }
 
-    const shadowTex = createSoftShadowTexture();
-    this.disposables.push(shadowTex);
-
-    const fountainPen = createFountainPen(shadowTex, this.disposables);
-    fountainPen.renderOrder = 1;
-    this.group.add(fountainPen);
-
-    const highlighter = createHighlighter(shadowTex, this.disposables);
-    highlighter.renderOrder = 1;
-    this.group.add(highlighter);
+  public setBookSize(heightScale: number, bindingInset = 0.35, width = 8): void {
+    this.deskMat.uniforms.uBook.value.set(heightScale, bindingInset);
+    const narrow = Math.max(1 - THREE.MathUtils.smoothstep(width, 5.05, 5.86), THREE.MathUtils.smoothstep(heightScale, 1, 1.14));
+    this.pen.position.x = 2.99 + 0.24 * narrow;
+    this.marker.position.x = -3.31 - 0.22 * narrow;
   }
 
   public setHdrPipeline(enabled: boolean): void {
-    this.deskMat.uniforms.uHdrPipeline.value = enabled ? 1.0 : 0.0;
+    // Only the direct framebuffer needs tone mapping. Linear offscreen targets
+    // are transformed once at the end of the post-processing chain.
+    this.deskMat.toneMapped = !enabled;
+    this.deskMat.needsUpdate = true;
   }
 
-  public update(
-    sunShaftAngle: number,
-    warmth: number,
-    ambientCoolness: number,
-    timeSec: number,
-  ): void {
+  public update(sunShaftAngle: number, warmth: number, ambientCoolness: number, timeSec: number): void {
     const u = this.deskMat.uniforms;
     u.uSunShaftAngle.value = sunShaftAngle;
     u.uWarmth.value = warmth;

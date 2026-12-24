@@ -41,13 +41,7 @@ vec2 safeNormalize2(vec2 v, vec2 fallback) {
 void main() {
   vec2 uv = clamp(vUv, 0.0, 1.0);
 
-  // Smooth organic top-right corner silhouette matching active page
-  vec2 trCenter = vec2(0.50, 0.46);
-  vec2 dTr = max((uv - trCenter) / vec2(0.50, 0.54), vec2(0.0));
-  float cornerDist = length(dTr);
-  if (cornerDist > 1.025 && uv.x > 0.50 && uv.y > 0.46) {
-    discard;
-  }
+  if (paperEdge(uv, uBurnSeed + 2.71, 0.1) < 0.0) discard;
 
   vec3 albedo = texture2D(uUnderTex, uv).rgb;
 
@@ -94,10 +88,10 @@ void main() {
     // Grounding AO hugging directly beneath the lifted charred paper overhang
     float lipAO = 1.0 - smoothstep(-0.015, 0.075, abs(dDirect));
     float dirShadow = 1.0 - smoothstep(-0.015, 0.068, dShadow);
-    rimCastShadow = mix(1.0, 0.36, clamp(max(lipAO * 0.78, dirShadow * 0.62), 0.0, 1.0));
+    rimCastShadow = mix(1.0, 0.10, clamp(max(lipAO * 1.04, dirShadow * 0.76), 0.0, 1.0));
     // Warm tiny bounce glow from active orange ember seam right under the lip
     if (uEmberIntensity > 0.005) {
-      float lipBounce = exp(-pow((dDirect - 0.018) / 0.034, 2.0)) * uEmberIntensity;
+      float lipBounce = exp(-pow(abs(dDirect - 0.018) / 0.034, 2.0)) * uEmberIntensity;
       lighting += vec3(0.95, 0.42, 0.08) * lipBounce * 0.48;
     }
   }
@@ -111,7 +105,7 @@ void main() {
     turnShadow = mix(0.28, 1.0, smoothstep(-0.08, 0.26, distFromFront));
   }
 
-  vec3 col = albedo * lighting * rimCastShadow * turnShadow;
+  vec3 col = albedo * lighting * rimCastShadow * turnShadow * 0.69;
 
   gl_FragColor = vec4(col, 1.0);
   if (uHdrPipeline < 0.5) {

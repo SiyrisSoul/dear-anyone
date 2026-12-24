@@ -147,8 +147,7 @@ class SimpleCanvasLRU<T> {
   }
 }
 
-const paperBaseCache = new SimpleCanvasLRU<HTMLCanvasElement>(6);
-const toothMaskCache = new SimpleCanvasLRU<HTMLCanvasElement>(4);
+const paperBaseCache = new SimpleCanvasLRU<HTMLCanvasElement>(1);
 const bindingClothCache = new SimpleCanvasLRU<{
   albedoCanvas: HTMLCanvasElement;
   bumpCanvas: HTMLCanvasElement;
@@ -162,11 +161,12 @@ const bindingClothCache = new SimpleCanvasLRU<{
  * - Edge warmth darkening toward outer edges & soft left gutter crease
  * - Hundreds of multidirectional curved cotton fibers & tiny fiber flecks
  */
-export function getPaperBaseCanvas(w: number, h: number, seed: number): HTMLCanvasElement {
-  const width = Math.max(64, Math.round(w));
-  const height = Math.max(64, Math.round(h));
-  const normalizedSeed = (Math.floor(seed * 1000) ^ 0x51a7) >>> 0;
-  const key = `${width}x${height}:${normalizedSeed}`;
+export function getPaperBaseCanvas(): HTMLCanvasElement {
+  // Fibre-scale variation is applied in the page shader. Make this common
+  // mill stock just once, including across portrait/landscape rotations.
+  const width = 1024, height = 1024;
+  const normalizedSeed = 0x51a7;
+  const key = 'cotton';
   const cached = paperBaseCache.get(key);
   if (cached) return cached;
 
@@ -321,46 +321,6 @@ export function getPaperBaseCanvas(w: number, h: number, seed: number): HTMLCanv
 
   ctx.globalAlpha = 1;
   paperBaseCache.set(key, canvas);
-  return canvas;
-}
-
-/**
- * Generates and caches a high-frequency grayscale paper tooth canvas.
- * Bright values correspond to raised fiber ridges (where chisel-tip marker
- * catches & creates dry-brush skips); dark values are recessed valleys.
- */
-export function getPaperToothMask(w: number, h: number): HTMLCanvasElement {
-  const width = Math.max(64, Math.round(w));
-  const height = Math.max(64, Math.round(h));
-  const key = `${width}x${height}`;
-  const cached = toothMaskCache.get(key);
-  if (cached) return cached;
-
-  const canvas = createOffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  const img = ctx.createImageData(width, height);
-  const data = img.data;
-  const seed = 41337;
-
-  for (let y = 0; y < height; y++) {
-    const rowWave = Math.sin(y * 0.62) * 14;
-    for (let x = 0; x < width; x++) {
-      const fine = hash2D(x, y, seed);
-      const clump = valueNoise2D(x * 0.16, y * 0.19, seed + 19);
-      const fiberStreak = valueNoise2D(x * 0.05, y * 0.42, seed + 73);
-      const v = clampByte(fine * 105 + clump * 95 + fiberStreak * 62 + rowWave - 8);
-      const p = (y * width + x) * 4;
-      data[p] = v;
-      data[p + 1] = v;
-      data[p + 2] = v;
-      data[p + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-  toothMaskCache.set(key, canvas);
   return canvas;
 }
 
@@ -613,7 +573,7 @@ export function drawRuledLines(ctx: CanvasRenderingContext2D, options: RuledLine
     grad.addColorStop(1, `rgba(91, 112, 126, ${(lineAlpha * 0.32).toFixed(3)})`);
 
     ctx.strokeStyle = grad;
-    ctx.lineWidth = (0.95 + rng() * 0.3) * scale;
+    ctx.lineWidth = (1.15 + rng() * 0.3) * scale;
     ctx.beginPath();
 
     const startY = baseY + (rng() - 0.5) * 0.6 * scale;
@@ -660,6 +620,5 @@ export function drawRuledLines(ctx: CanvasRenderingContext2D, options: RuledLine
 
 export function clearPaperGrainCaches(): void {
   paperBaseCache.clear();
-  toothMaskCache.clear();
   bindingClothCache.clear();
 }

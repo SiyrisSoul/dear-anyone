@@ -1,0 +1,8 @@
+refs/
+Dear-Anyone-Kit.zip
+output/
+.playwright-cli/
+test-results/
+verification-stills/
+**/.DS_Store
+*.local

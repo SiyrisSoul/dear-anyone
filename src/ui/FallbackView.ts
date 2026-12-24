@@ -37,14 +37,14 @@ export class FallbackView {
         <div class="fallback-meta">
           <h1 class="fallback-title">Dear Anyone</h1>
           <p class="fallback-note">
-            This browser cannot display the interactive journal surface. You can listen and read along below, or open the
-            <a href="/static.html" class="fallback-static-link">static archival edition</a>.
+            This browser is using the listening edition. Select a line to play from there, or
+            <a href="/static.html" class="fallback-static-link">read both songs</a>.
           </p>
-          <div class="fallback-tracks" role="tablist" aria-label="Songs">
+          <div class="fallback-tracks" role="group" aria-label="Songs">
             ${this.tracks
               .map(
                 (t) => `
-              <button type="button" class="fallback-track-btn" role="tab" data-fallback-track="${t.id}">
+              <button type="button" class="fallback-track-btn" data-fallback-track="${t.id}">
                 <span>${t.romanNumeral}.</span> ${t.title}
               </button>
             `
@@ -131,9 +131,10 @@ export class FallbackView {
     this.trackButtons.forEach((btn, id) => {
       const active = id === trackId;
       btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
+      btn.setAttribute('aria-pressed', String(active));
     });
 
+    this.audioEl.setAttribute('aria-label', track.title);
     this.audioEl.src = track.audioUrl;
     this.audioEl.load();
     this.renderLyrics(trackId);

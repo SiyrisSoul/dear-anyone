@@ -7,3 +7,7 @@ refs/
 test-results
 verification-stills
 *.local
+
+# Local browser captures
+output/playwright/
+.playwright-cli/

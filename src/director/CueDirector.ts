@@ -38,9 +38,13 @@ function computePageTurnOut(
   if (page.pageIndex === 0 || reducedMotion) {
     return { outgoingPageIndex: null, pageTurnOutProgress: 1 };
   }
+  // A short intake of breath gets a quicker turn. Preserve the full sweep
+  // on longer instrumental rests and leave the first sung word in view.
+  const lead = Math.max(0, page.start_s - page.displayStart_s);
+  const turnDuration = page.lines.length ? Math.min(TURN_DURATION_S, 0.50 + lead) : TURN_DURATION_S;
   const pageTurnOutProgress = smoothstep(
     page.displayStart_s,
-    page.displayStart_s + TURN_DURATION_S,
+    page.displayStart_s + turnDuration,
     time
   );
   const outgoingPageIndex = pageTurnOutProgress < 0.998 ? page.pageIndex - 1 : null;
@@ -125,7 +129,7 @@ function computeTrack1CueState(
   } else if (t < 189.06) {
     // Bridge burn climbs strictly monotonically (pageIndex 9 holds "I kept my word enough for two").
     const bridgeBurn = computeTrack1BridgeBurn(t);
-    burnAmount = page.pageIndex === 8 ? Math.max(sheetProgress * 0.16, bridgeBurn) : bridgeBurn;
+    burnAmount = page.start_s < 155.2 ? Math.max(sheetProgress * 0.16, bridgeBurn) : bridgeBurn;
     edgeBurnAmount = lerp(0.56, 0.66, smoothstep(155.2, 184.0, t));
 
     if (!reducedMotion) {
