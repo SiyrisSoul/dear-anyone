@@ -1,6 +1,6 @@
 import type { VisualLineLayout, VisualWordSpan } from './PageTextureRenderer';
 import type { StrokeTime } from './StrokeTime';
-import { hands } from './handwriting';
+import { hands, penFamily } from './handwriting';
 import { hash2D } from './PaperGrain';
 
 type Context = CanvasRenderingContext2D;
@@ -27,6 +27,74 @@ function layInk(ctx: Context, text: string, em: number, pressure: number, nib: n
   ctx.strokeText(text, 0, 0);
   ctx.globalAlpha = .83 + .16 * pressure;
   ctx.fillText(text, 0, 0);
+}
+
+// The two inscriptions are written more slowly than a lyric. Her grip eases
+// on “Instead”. The second title leans into the request on “Specific”.
+type Gesture = readonly [pressure: number, rise: number, slope: number, lean: number, width: number, space: number];
+const inscription: Record<string, Gesture> = {
+  I:         [.66,  .004, -.032, -.042, .82,  0],
+  Wrote:     [.57,  .036, -.016,  .044, .98, .66],
+  You:       [.78,  .046,  .026, -.052, 1.03, .72],
+  Here:      [.54,  .005, -.023,  .063, 1.01, .84],
+  Instead:   [.38, -.011,  .009,  .018, .98, .86],
+  Tell:      [.68, -.007, -.036, -.015, .99,  0],
+  Me:        [.48,  .029,  .019,  .079, .95, .59],
+  Something: [.39,  .009, -.013,  .045, .97, .79],
+  Specific:  [.74,  .040, -.026, -.079, 1.04, .90],
+};
+
+/** Hold the original title width and baseline. Keep the cursive joins
+ * within each word and let the hand reset at each lift of the nib. */
+export function writeHeading(ctx: Context, heading: string, em: number, fallback: boolean) {
+  const target = ctx.measureText(heading).width;
+  const space = ctx.measureText(' ').width;
+  const initial = ctx.measureText('I').width;
+  if (!fallback) ctx.font = '400 ' + em + 'px ' + penFamily('whisper-cover', true);
+  // The custom initial is wider than the script face. Only tuck the n if
+  // the browser actually loaded that wider glyph.
+  const extra = Math.max(0, ctx.measureText('I').width - initial);
+  let advance = 0;
+  const strokes = heading.split(' ').map((text, i) => {
+    const [pressure, rise, slope, lean, width, gap] = inscription[text] ?? [.5, 0, 0, 0, 1, 1];
+    const tuck = text.startsWith('I') && text.length > 1 ? .53 * extra : 0;
+    const span = ctx.measureText(text).width - tuck;
+    if (i) advance += space * (fallback ? 1 : gap);
+    const x = advance;
+    advance += span * width;
+    return { text, x, span, pressure, rise, slope, lean, width, tuck };
+  });
+
+  ctx.scale(target / Math.max(1, advance), 1);
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineJoin = ctx.lineCap = 'round';
+  for (const {text, x, span, pressure, rise, slope, lean, width, tuck} of strokes) {
+    ctx.save();
+    ctx.translate(x + span * width / 2, -rise * em);
+    ctx.rotate(slope);
+    ctx.transform(width, 0, lean, .93 + .14 * pressure, 0, 0);
+    ctx.translate(-span / 2, 0);
+    const wash = ctx.createLinearGradient(0, -.51 * em, span, .29 * em);
+    wash.addColorStop(0, '#192637');
+    wash.addColorStop(.23 + .24 * pressure, '#293b45');
+    wash.addColorStop(.72, hands.female.color);
+    wash.addColorStop(1, '#2a3c49');
+    ctx.fillStyle = ctx.strokeStyle = wash;
+    if (tuck) {
+      layInk(ctx, 'I', em, pressure + .11, .001);
+      ctx.translate(ctx.measureText('I').width - tuck, 0);
+      layInk(ctx, text.slice(1), em, pressure, .001);
+    } else if (!fallback && text.endsWith('ll')) {
+      // A slightly quicker second upstroke as the nib leaves “Tell”.
+      layInk(ctx, text.slice(0, -1), em, pressure, .001);
+      ctx.translate(span - ctx.measureText('l').width, em * .009);
+      ctx.transform(1, 0, -.054, .932, 0, 0);
+      layInk(ctx, 'l', em, pressure - .16, .001);
+    } else {
+      layInk(ctx, text, em, pressure, .001);
+    }
+    ctx.restore();
+  }
 }
 
 /**

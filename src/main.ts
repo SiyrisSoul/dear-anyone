@@ -68,9 +68,12 @@ async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app');
   if (!appEl) return;
   const { recordings, firstTrack, cue, label } = listeningEdition(window.location.search);
+  const curtain = appEl.querySelector<HTMLElement>('.boot-curtain')!;
+  const takeOpeningInput = () => curtain.dispatchEvent(new Event('journal-ready'));
 
   // Check WebGL2 upfront so fallback path doesn't wait unnecessarily
   if (!JournalScene.isWebGL2Supported()) {
+    takeOpeningInput();
     const [rawT1, rawT2] = await Promise.all([fetchTrackData('track1'), fetchTrackData('track2')]);
     const cal = loadTimingCalibration();
     new FallbackView(appEl, {
@@ -412,10 +415,10 @@ async function bootstrap(): Promise<void> {
   syncCalibrationReadout(cue);
 
   controls.setBootProgress(1, 'Journal ready');
-  const curtain = appEl.querySelector<HTMLElement>('.boot-curtain')!;
+  takeOpeningInput();
   const arrivalDuration = 2100;
   let arrivalStart = Infinity;
-  let arriving = !reducedMotion;
+  let arriving = !reducedMotion && !curtain.hasAttribute('data-skip');
   function settle(immediate: boolean) {
     if (!arriving && controls.isBootFinished()) return;
     arriving = false;
@@ -768,6 +771,7 @@ async function bootstrap(): Promise<void> {
     );
     scene.setLyricsInset(transcriptDrawer.getDeskInset(), reducedMotion);
     scene.update(cueState, energy, dt, atmosphereTime, reducedMotion, !audio.isPaused(), forceImmediate, study);
+    if (mode === 'playing') controls.lightDesk(scene.deskReflection, cueState.ambientCoolness, energy);
     keepsake.position(scene);
 
     if (!audio.isPaused()) {

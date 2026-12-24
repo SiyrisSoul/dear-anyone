@@ -18,9 +18,9 @@ export const hands = {
   'whisper-cover': { font: 'Marck Script', backup: 'Caveat', size: 1, color: '#22202c' },
 };
 
-export function penFamily(voice: VoiceKind): string {
+export function penFamily(voice: VoiceKind, useInitial = voice === 'female'): string {
   const {font, backup} = hands[voice];
-  const initial = voice === 'female' ? "'Journal Initial', " : '';
+  const initial = useInitial ? "'Journal Initial', " : '';
   return initial + "'" + font + "', '" + backup + "', " + FALLBACK_HAND;
 }
 

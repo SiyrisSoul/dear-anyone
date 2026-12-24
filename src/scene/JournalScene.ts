@@ -626,6 +626,15 @@ export class JournalScene {
     return { x: edge - width * .5, y: bottom + 10 - height * .5, width, height };
   }
 
+  /** Apparent travel of the window on the polished player below the lens.
+   * Pointer and tilt share the same damped pivot as the view of the book. */
+  get deskReflection(): number {
+    const { x, z } = this.camera.position;
+    const angle = x / Math.max(3, z) - .044;
+    return THREE.MathUtils.clamp(.05 * this.pointerX + .22 * angle
+      + .13 * this.activePageMat.uniforms.uWindowOffset.value, -.12, .12);
+  }
+
   get coverOpenMask(): number {
     return THREE.MathUtils.smoothstep(this.coverTurnProgress, .35, .85);
   }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from '../canvas/PaperGrain';
+import { bookThread } from './BookThread';
 
 export const PAGE_WIDTH = 4.0;
 export const PAGE_HEIGHT = 4.0;
@@ -86,7 +87,7 @@ export function createBindingAssembly(): BindingAssembly {
     color: 0xecffff, roughness: 0.88, bumpScale: 0.028,
   });
   const brass = new THREE.MeshStandardMaterial({ color: 0xcd9954, roughness: 0.46, metalness: 0.68 });
-  const flax = new THREE.MeshStandardMaterial({ color: 0xc7a375, roughness: 0.91 });
+  const flax = new THREE.MeshStandardMaterial({ color: 0xb4906e, roughness: .88, vertexColors: true });
   const grooves = new THREE.MeshStandardMaterial({ color: 0x180e0b, roughness: 1 });
   materials.push(linen, brass, flax, grooves);
 
@@ -133,47 +134,14 @@ export function createBindingAssembly(): BindingAssembly {
   }
   add(mergeGeometries(rules), brass);
 
-  const threads: THREE.BufferGeometry[] = [];
-  const holes: THREE.BufferGeometry[] = [];
-  const cord = (points: number[][], radius: number) => {
-    const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-    threads.push(new THREE.TubeGeometry(curve, Math.max(12, points.length * 3), radius, 6, false));
-  };
-  // The loop crosses a pair of punched holes. Some strands separate near
-  // the tension point and catch a little of the key light.
-  const stations = [-1.78, -1.13, -0.41, 0.33, 1.04, 1.77];
-  stations.forEach((y, i) => {
-    if (i > 0) {
-      const last = stations[i - 1];
-      cord([
-        [-1.96, last, -0.092], [-1.943, last + 0.12, -0.103],
-        [-1.945 + rng() * 0.018, (last + y) / 2, -0.116],
-        [-1.953, y - 0.075, -0.099], [-1.96, y, -0.092],
-      ], 0.009);
-    }
-    const x = -1.855 + rng() * 0.014;
-    for (const s of [-1, 1]) {
-      const dy = y + s * 0.047;
-      holes.push(new THREE.SphereGeometry(0.024, 10, 6)
-        .scale(1, 0.88, 0.51).translate(x, dy, pageSurfaceHeight((x + 2) / 4, dy / 4 + 0.5)));
-      cord([
-        [x, dy, -0.17], [x - 0.011, dy, -0.111],
-        [-1.91, y + s * 0.026, -0.087],
-        [-1.964, y + s * 0.011, -0.077],
-        [-2.014, dy, -0.098], [-2.037, dy, -0.128],
-      ], 0.0095);
-    }
-    threads.push(new THREE.TorusKnotGeometry(0.0135, 0.0064, 32, 6)
-      .rotateZ(rng() * 2.3).translate(-1.961, y, -0.076));
-    for (let j = 0; j < 3; j++) {
-      const s = j === 0 ? -1 : 1;
-      cord([[-1.957, y, -0.07], [-1.928, y + 0.047 * s, -0.064],
-        [-1.91 - 0.029 * rng(), y + s * (0.047 + rng() * 0.084), -0.094]], 0.0022);
-    }
-  });
-  add(mergeGeometries(threads), flax);
-  add(mergeGeometries(holes), grooves);
-  [...threads, ...holes, ...rules].forEach(g => g.dispose());
+  rules.forEach(g => g.dispose());
+
+  const { yarn, holes, shade, map } = bookThread(pageSurfaceHeight);
+  const contact = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
+  materials.push(contact);
+  add(yarn, flax);
+  add(holes, grooves);
+  add(shade, contact).renderOrder = 5;
 
   const texture = (c: HTMLCanvasElement, color = false) => {
     const map = new THREE.CanvasTexture(c);
@@ -191,7 +159,7 @@ export function createBindingAssembly(): BindingAssembly {
       linen.bumpMap = bump ? texture(bump) : null;
       linen.needsUpdate = true;
     },
-    dispose() { [...geometries, ...materials, ...maps].forEach(item => item.dispose()); },
+    dispose() { [map, ...geometries, ...materials, ...maps].forEach(item => item.dispose()); },
   };
 }
 

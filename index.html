@@ -61,6 +61,9 @@
       }
       .boot-mark { display: block; width: 92px; height: 29px; overflow: visible; }
       .boot-mark path { animation: sign 1.3s cubic-bezier(.2,.6,.4,1) both; }
+      .boot-curtain[data-skip] .boot-mark {
+        color: #fff4ce; transform: translateY(-4px); transition: transform .24s, color .24s;
+      }
       #app .boot-track { position: relative; width: min(37vw, 166px); height: 1px; background: #efce9047; }
       #app .boot-track-fill { display: block; position: absolute; inset: 0; transform: scaleX(0);
         transform-origin: left; background: #ffdf9e; transition: transform .32s ease-out; }
@@ -83,7 +86,7 @@
         to { transform: translateX(30%); opacity: .97; }
       }
       @media (prefers-reduced-motion: reduce) {
-        #app .boot-curtain, .boot-frame, .boot-art, .boot-mark path, .boot-curtain::after { animation: none; transition: none; }
+        #app .boot-curtain, .boot-frame, .boot-art, .boot-curtain[data-skip] .boot-mark, .boot-mark path, .boot-curtain::after { animation: none; transition: none; }
       }
       @media (max-height: 430px) { .boot-mark { width: 76px; height: 22px; } }
     </style>
@@ -115,6 +118,24 @@
         <a class="boot-static" href="/static.html">Open the simple player</a>
       </div>
     </div>
+    <script>
+      // A tap on the opening shot counts even while the player downloads.
+      (() => {
+        const shot = document.querySelector('.boot-curtain');
+        const skip = e => {
+          if (e.target instanceof HTMLAnchorElement || e.altKey || e.metaKey || e.ctrlKey) return;
+          if (e.type === 'keydown' && !['Escape', 'Enter', ' ', 'Tab'].includes(e.key)) return;
+          shot.dataset.skip = '';
+          if (e.key !== 'Tab') e.preventDefault();
+        };
+        shot.addEventListener('click', skip);
+        window.addEventListener('keydown', skip, true);
+        shot.addEventListener('journal-ready', () => {
+          shot.removeEventListener('click', skip);
+          window.removeEventListener('keydown', skip, true);
+        }, { once: true });
+      })();
+    </script>
     <noscript>
       <div
         style="

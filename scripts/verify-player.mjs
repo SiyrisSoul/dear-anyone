@@ -44,6 +44,33 @@ const playing = (page, track) => page.waitForFunction(id => {
   return !s.paused && s.trackId === id && s.time > 0;
 }, track);
 
+async function earlyTap(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  monitor(page);
+  let release;
+  const loading = new Promise(resolve => { release = resolve; });
+  await page.route(/\/(?:assets\/index-[^/]+\.js|src\/main\.ts)(?:\?.*)?$/, async route => {
+    await loading;
+    await route.continue();
+  });
+  try {
+    await page.goto(url, { waitUntil: 'commit' });
+    await page.locator('.boot-frame').waitFor();
+    await page.touchscreen.tap(190, 370);
+    await page.waitForSelector('.boot-curtain[data-skip]', { state: 'attached' });
+    assert.ok(!await page.evaluate(() => window.__DEAR_ANYONE_DEBUG__), 'still loading');
+    release();
+    await page.waitForSelector('.boot-curtain.is-done', { state: 'attached' });
+    assert.equal(await page.locator('.is-exposing').count(), 0, 'honor skip before the code loaded');
+    const s = await state(page);
+    assert.ok(s.mode === 'cover' && s.paused, 'one early tap leaves the cover silent');
+  } finally {
+    release();
+    await page.close();
+  }
+  console.log('PASS a tap on the first frame before the player downloads');
+}
+
 async function slowArtwork(browser, url) {
   const page = await browser.newPage({ viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true });
   let release;
@@ -151,11 +178,22 @@ async function verifyTilt(page) {
   assert.equal(await sample(30, 0), 1, 'calibrate the neutral pose');
   assert.equal(await tilt.getAttribute('aria-pressed'), 'true');
   assert.ok(await warning.isHidden(), 'a successful retry clears the old denial notice');
-  assert.equal(await sample(36, -8), 1, 'deliver a change in orientation');
+  const glint = () => page.locator('.desk-reflection').evaluate(el =>
+    parseFloat(el.style.getPropertyValue('--reflection-offset')) || 0);
+  const neutral = await glint();
+  // A portrait viewport in desktop WebKit can still have a 90° screen.
+  // Rotate the simulated reading so the phone always leans to the left.
+  const angle = await page.evaluate(() => (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180);
+  assert.equal(await sample(30 - 12 * Math.sin(angle), -12 * Math.cos(angle)), 1, 'lean left');
+  await page.waitForFunction(start => {
+    const el = document.querySelector('.desk-reflection');
+    return (parseFloat(el.style.getPropertyValue('--reflection-offset')) || 0) < start - 1;
+  }, neutral, { timeout: 2000 });
   await motion.tap();
   assert.ok((await state(page)).reducedMotion && await tilt.isDisabled());
   assert.equal(await tilt.getAttribute('aria-pressed'), 'false');
   assert.equal(await sample(36, -8), 0, 'reduced motion disconnects the sensor');
+  assert.equal(await glint(), 0, 'reduced motion recentres the reflection');
   await motion.tap();
   assert.ok(await tilt.isEnabled());
   assert.equal(await sample(36, -8), 0, 'tilt requires a new opt-in');
@@ -258,6 +296,43 @@ async function keyboard(browser, url) {
   console.log('PASS keyboard, playback, transcript, settings, keepsake and idle controls');
 }
 
+async function shortScrub(page) {
+  const slider = page.locator('#journal-seek-slider');
+  const duration = Number(await slider.getAttribute('max'));
+  const thumb = await slider.evaluate(el => parseFloat(getComputedStyle(el).getPropertyValue('--thumb-width')));
+  const cdp = useWebKit ? null : await page.context().newCDPSession(page);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    const rect = await slider.boundingBox();
+    const span = rect.width - thumb;
+    const left = rect.x + thumb / 2;
+    const y = Math.round(rect.y + rect.height * .68);
+    const start = Math.round(left + span * .69);
+    await page.touchscreen.tap(start, y);
+    const before = await state(page);
+    assert.ok(before.paused && Math.abs(before.time - duration * .69) < 2, 'tap to seek');
+    if (!cdp) continue;
+    // Browser-level touch events. The entire gesture is shorter than
+    // Chromium's native touch threshold, even on the smallest viewport.
+    const drag = (type, x) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: x === undefined ? [] : [{ x, y, id: 1 }],
+    });
+    for (const dx of [-7, 3, 14, -5]) {
+      const { time } = await state(page);
+      const x = Math.round(left + time * span / duration);
+      await drag('touchStart', x);
+      await drag('touchMove', x + Math.trunc(dx / 2));
+      await drag('touchMove', x + dx);
+      await drag('touchEnd');
+      const after = await state(page);
+      const error = Math.abs(after.time - time - dx * duration / span);
+      assert.ok(after.paused && error < .1, 'short scrub at ' + width + 'px missed by ' + error + 's');
+    }
+  }
+  await cdp?.detach();
+  console.log('PASS touch seek' + (cdp ? ' and short thumb drags' : ''));
+}
+
 async function touch(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce',
@@ -268,6 +343,7 @@ async function touch(browser, url) {
   await page.locator('[data-cover-track="track2"]').tap();
   await playing(page, 'track2');
   await tap('toggle-play');
+  await shortScrub(page);
   await tap('toggle-transcript');
   await page.locator('[data-transcript-track="track1"]').tap();
   const line = page.locator('.transcript-line').nth(2);
@@ -451,6 +527,7 @@ try {
   console.log(useWebKit ? 'WebKit' : 'Chromium', url);
   await arrival(browser, url, false);
   await arrival(browser, url, true);
+  await earlyTap(browser, url);
   await slowArtwork(browser, url);
   await keyboard(browser, url);
   await touch(browser, url);

@@ -46,6 +46,30 @@ export function makeCover(art: THREE.Texture, hdr: boolean) {
         float aa = max(.00035, .66 * fwidth(x));
         return 1. - smoothstep(halfWidth - aa, halfWidth + aa, abs(x));
       }
+      // Clear varnish over the drop in the supplied cover art. In plate
+      // coordinates the pointed end runs along the y in the signature.
+      // The low caustic is in the print. Only the reflection above it
+      // follows the lens, with the same split window as the live tear.
+      vec3 gloss(vec2 a, vec3 eye, float tooth, float phase) {
+        vec2 point = (a - vec2(.67504,.52153)) * 1254.;
+        if (abs(point.x) > 74. || abs(point.y) > 112.) return vec3(0.);
+        vec2 tangent = vec2(.497,.868);
+        vec2 side = vec2(tangent.y,-tangent.x);
+        float t = dot(point,tangent) / 37.;
+        float s = dot(point,side) / (25.4 * max(.18,1. - .27 * max(0.,t)));
+        vec2 lens = vec2(s,t * (t > 0. ? .35 : 1.));
+        float r = dot(lens,lens);
+        if (r > 1.) return vec3(0.);
+        vec3 n = normalize(vec3(.74 * s * side + .57 * lens.y * tangent, sqrt(max(.001,1.-r))));
+        vec3 reflected = reflect(-eye,n);
+        vec2 w = reflected.xy - vec2(.407,.544);
+        float pane = (1. - smoothstep(.063,.164,abs(w.x))) * (1. - smoothstep(.083,.193,abs(w.y)));
+        pane *= .13 + .87 * smoothstep(.008,.039,abs(w.x - .043));
+        float flash = exp(-196. * dot(w,w));
+        float falloff = smoothstep(.18,.44,reflected.z) * (1.-smoothstep(.69,.995,r));
+        float light = falloff * (pane * .19 + flash * .50 + .048 * exp(-14. * dot(w,w)));
+        return vec3(.98,1.04,1.17) * light * phase * (.90 + .20 * tooth);
+      }
       // Rubbing wears away the high points of the stamped brass border.
       float tooling(vec2 local, float margin, float inset) {
         vec2 q = local - inset;
@@ -102,6 +126,8 @@ export function makeCover(art: THREE.Texture, hdr: boolean) {
           printCol += vec3(.096,.065,.032) * sheen * (.61 + .57 * tooth);
           printCol *= .99 - .24 * entry + .14 * entry * sun;
           printCol *= .70 + .30 * smoothstep(.006,.082,uv.x);
+          float varnish = smoothstep(.04,.245,uArrival) * (1. - smoothstep(.0,.37,uTurnProgress));
+          printCol += gloss(a,V,tooth,varnish) * (.45 + .85 * entry);
           float finish = .43 + diffuse * .8 + .18 * rim;
           printCol *= mix(1.,finish,smoothstep(.0,.10,uTurnProgress));
           col = mix(linen,printCol,imageMask) * (1. - .46 * seam);

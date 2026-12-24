@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addPenNib } from './PenNib';
 import { WINDOW_GLSL } from './shaders/window.glsl';
 import { WindowLight } from './WindowLight';
 import { FOLD_GLSL } from './shaders/fold.glsl';
@@ -183,11 +184,6 @@ function createFountainPen(disposables: Array<{ dispose: () => void }>): THREE.G
     roughness: 0.22,
     metalness: 0.14,
   });
-  const satinGrip = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#1e2022'),
-    roughness: 0.34,
-    metalness: 0.22,
-  });
   const brushedBrass = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#d2a658'),
     emissive: new THREE.Color('#3a260a'),
@@ -195,15 +191,7 @@ function createFountainPen(disposables: Array<{ dispose: () => void }>): THREE.G
     roughness: 0.32,
     metalness: 0.9,
   });
-  const goldNibMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#f0c869'),
-    emissive: new THREE.Color('#6b4810'),
-    emissiveIntensity: 0.64,
-    roughness: 0.395,
-    metalness: 0.91,
-  });
-  const slitMat = new THREE.MeshBasicMaterial({ color: '#0d0904' });
-  disposables.push(matteBlack, satinGrip, brushedBrass, goldNibMat, slitMat);
+  disposables.push(matteBlack, brushedBrass);
 
   // Orient body along local X axis (nib pointing -X toward journal)
   const body = new THREE.Group();
@@ -261,72 +249,9 @@ function createFountainPen(disposables: Array<{ dispose: () => void }>): THREE.G
   body.add(clipBall);
   disposables.push(clipBallGeo);
 
-  // Tapered grip section
-  const gripGeo = new THREE.CylinderGeometry(0.068, 0.046, 0.34, 20);
-  gripGeo.rotateZ(Math.PI * 0.5);
-  const grip = new THREE.Mesh(gripGeo, satinGrip);
-  grip.position.set(-0.62, 0, 0);
-  body.add(grip);
-  disposables.push(gripGeo);
+  addPenNib(body, brushedBrass, disposables);
 
-  // Sculpted 18k gold fountain nib (beveled spade silhouette catching amber glint)
-  const nibShape = new THREE.Shape();
-  nibShape.moveTo(0, -0.044);
-  nibShape.quadraticCurveTo(-0.14, -0.06, -0.21, -0.042);
-  nibShape.quadraticCurveTo(-0.31, -0.02, -0.37, 0);
-  nibShape.quadraticCurveTo(-0.31, 0.02, -0.21, 0.042);
-  nibShape.quadraticCurveTo(-0.14, 0.06, 0, 0.044);
-  nibShape.closePath();
-
-  const nibGeo = new THREE.ExtrudeGeometry(nibShape, {
-    depth: 0.012,
-    bevelEnabled: true,
-    bevelThickness: 0.005,
-    bevelSize: 0.004,
-    bevelSegments: 2,
-    curveSegments: 14,
-  });
-  nibGeo.translate(0, 0, -0.006);
-  const nib = new THREE.Mesh(nibGeo, goldNibMat);
-  nib.position.set(-0.75, 0, 0.028);
-  nib.rotation.y = -0.022;
-  // A slightly vaulted nib catches a narrow highlight along its length.
-  const nibVertices = nibGeo.attributes.position;
-  for (let i = 0; i < nibVertices.count; ++i) {
-    nibVertices.setZ(i, nibVertices.getZ(i) - 5.1 * nibVertices.getY(i) ** 2);
-  }
-  nibGeo.computeVertexNormals();
-  body.add(nib);
-  // Twin curved chased lines on the shoulders, following the actual arch.
-  for (const side of [-1, 1]) {
-    const fluting = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(-0.788, 0.034 * side, 0.034),
-      new THREE.Vector3(-0.879, 0.041 * side, 0.029),
-      new THREE.Vector3(-1.018, 0.01 * side, 0.036),
-    );
-    const engraving = new THREE.TubeGeometry(fluting, 14, 0.0024, 5, false);
-    body.add(new THREE.Mesh(engraving, slitMat));
-    disposables.push(engraving);
-  }
-  disposables.push(nibGeo);
-
-  // Fine breather hole & slit detail on top of nib
-  const slitGeo = new THREE.BoxGeometry(0.22, 0.0045, 0.005);
-  const slit = new THREE.Mesh(slitGeo, slitMat);
-  slit.position.set(-1.01, 0, 0.04);
-  body.add(slit);
-  disposables.push(slitGeo);
-
-  const holeGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.006, 10);
-  holeGeo.rotateX(Math.PI * 0.5);
-  const hole = new THREE.Mesh(holeGeo, slitMat);
-  hole.position.set(-0.9, 0, 0.04);
-  body.add(hole);
-  disposables.push(holeGeo);
-
-  // Turned ribbing around the section, thin gilt bands, and a gently worn finial.
   for (const [x, r, width] of [
-    [-0.755, 0.064, 0.018],
     [-0.286, 0.072, 0.013],
     [0.837, 0.071, 0.009],
     [0.907, 0.071, 0.017],
@@ -337,13 +262,6 @@ function createFountainPen(disposables: Array<{ dispose: () => void }>): THREE.G
     body.add(ring);
     disposables.push(trim);
   }
-  const ridges = new THREE.TorusGeometry(0.057, 0.003, 6, 28).rotateY(Math.PI * 0.5);
-  for (let i = 0; i < 5; ++i) {
-    const rib = new THREE.Mesh(ridges, matteBlack);
-    rib.position.x = -0.55 + i * 0.014;
-    body.add(rib);
-  }
-  disposables.push(ridges);
   pen.add(body);
   pen.position.set(2.99, 1.407, DESK_Z + 0.073);
   pen.rotation.z = 0.911;

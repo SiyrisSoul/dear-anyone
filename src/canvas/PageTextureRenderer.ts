@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { fitPage } from './fitPage';
 import { FALLBACK_HAND, hands, penFamily, type PenWord } from './handwriting';
 import { StrokeTime } from './StrokeTime';
-import { writeLine } from './ink';
+import { writeHeading, writeLine } from './ink';
 import type {
   LyricLine,
   LyricPage,
@@ -21,7 +21,6 @@ import {
   drawRuledLines,
   getPaperBaseCanvas,
   mulberry32,
-  PAPER_PALETTE,
 } from './PaperGrain';
 
 const PROTECT_SIZE = 256;
@@ -481,10 +480,8 @@ export class PageTextureRenderer {
       const hFont = getFontSpec('female', layout.fontsFailed, true);
       ctx.save();
       ctx.font = `${hFont.weight} ${layout.headingFontSize}px ${hFont.cssFamily}`;
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = PAPER_PALETTE.inkFemale;
-      ctx.globalAlpha = 0.88;
-      ctx.fillText(layout.headingText, layout.headingX, layout.headingBaselineY);
+      ctx.translate(layout.headingX, layout.headingBaselineY);
+      writeHeading(ctx, layout.headingText, layout.headingFontSize, layout.fontsFailed);
       ctx.restore();
     }
 

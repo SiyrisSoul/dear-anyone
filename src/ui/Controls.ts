@@ -80,6 +80,7 @@ export class Controls {
   private transcriptOpen = false;
   private reducedMotion = false;
   private isSeeking = false;
+  private touchSeek?: { id: number; left: number; span: number; offset: number; start: number };
   private endedVisible = false;
   private openPopover: 'track' | 'calibration' | null = null;
   private idleTimer: number | null = null;
@@ -104,6 +105,9 @@ export class Controls {
   private readonly barEl: HTMLElement;
   private readonly reflection: HTMLElement;
   private reflectionOffset = 0;
+  private reflectedShade = false;
+  private readonly lamp: HTMLElement;
+  private lampLevel = 0;
   private readonly statusEl: HTMLElement;
   private readonly volumeReadout: HTMLElement;
   private readonly playPauseBtn: HTMLButtonElement;
@@ -256,6 +260,7 @@ export class Controls {
         </button>
       </div>
       <div class="controls-timeline">
+        <span class="dial-light" aria-hidden="true"></span>
         <label class="sr-only" for="journal-seek-slider">Seek playback position</label>
         <input
           id="journal-seek-slider"
@@ -336,6 +341,7 @@ export class Controls {
     `;
     this.barEl.classList.toggle('no-fullscreen', !this.fullscreenSupported);
     this.reflection = this.barEl.querySelector('.desk-reflection')!;
+    this.lamp = this.barEl.querySelector('.dial-light')!;
     this.playPauseBtn = this.barEl.querySelector('[data-action="toggle-play"]') as HTMLButtonElement;
     this.seekInput = this.barEl.querySelector('#journal-seek-slider') as HTMLInputElement;
     this.timeReadout = this.barEl.querySelector('.time-readout') as HTMLElement;
@@ -385,6 +391,8 @@ export class Controls {
     this.barEl.addEventListener('click', this.handleBarClick);
 
     this.seekInput.addEventListener('pointerdown', this.handleSeekStart);
+    this.seekInput.addEventListener('pointermove', this.handleSeekMove);
+    this.seekInput.addEventListener('touchstart', this.preventNativeDrag, { passive: false });
     this.seekInput.addEventListener('input', this.handleSeekInput);
     this.seekInput.addEventListener('change', this.handleSeekCommit);
     this.seekInput.addEventListener('lostpointercapture', this.handleSeekEnd);
@@ -503,12 +511,47 @@ export class Controls {
     }
   };
 
-  private readonly handleSeekStart = (): void => {
+  // Some native range widgets ignore the first 16px of touch travel. That
+  // can span a whole verse here. Capture small drags, preserving the point
+  // where the finger caught the brass thumb. Mouse and keyboard stay native.
+  private readonly handleSeekStart = (event: PointerEvent): void => {
+    if (!event.isPrimary) return;
     this.isSeeking = true;
     this.wakeControls();
+    if (event.pointerType !== 'touch') return;
+    event.preventDefault();
+    const rect = this.seekInput.getBoundingClientRect();
+    const thumb = parseFloat(getComputedStyle(this.seekInput).getPropertyValue('--thumb-width')) || 0;
+    const left = rect.left + thumb / 2;
+    const span = Math.max(1, rect.width - thumb);
+    const dx = event.clientX - left - span * this.seekInput.valueAsNumber / Number(this.seekInput.max);
+    const offset = Math.abs(dx) < thumb / 2 ? dx : 0;
+    this.touchSeek = { id: event.pointerId, left, span, offset, start: event.clientX };
+    this.seekInput.setPointerCapture(event.pointerId);
+    this.handleSeekMove(event);
   };
 
-  private readonly handleSeekEnd = (): void => {
+  private readonly preventNativeDrag = (event: TouchEvent): void => {
+    if (this.touchSeek && event.cancelable) event.preventDefault();
+  };
+
+  private readonly handleSeekMove = (event: PointerEvent): void => {
+    const drag = this.touchSeek;
+    if (!drag || drag.id !== event.pointerId) return;
+    // A direct tap near the thumb still targets the engraved scale.
+    const tap = event.type === 'pointerup' && event.clientX === drag.start && Math.abs(drag.offset) > 1;
+    const position = (event.clientX - drag.left - (tap ? 0 : drag.offset)) / drag.span;
+    const previous = this.seekInput.value;
+    this.seekInput.valueAsNumber = this.duration * Math.min(1, Math.max(0, position));
+    if (this.seekInput.value !== previous) this.handleSeekInput();
+  };
+
+  private readonly handleSeekEnd = (event: PointerEvent | FocusEvent): void => {
+    if (this.touchSeek && 'pointerId' in event) {
+      if (this.touchSeek.id !== event.pointerId) return;
+      if (event.type === 'pointerup') this.handleSeekMove(event);
+    }
+    this.touchSeek = undefined;
     this.isSeeking = false;
   };
 
@@ -557,15 +600,27 @@ export class Controls {
     this.closePopovers();
   };
 
-  private readonly handleUserActivity = (event: PointerEvent | TouchEvent): void => {
-    this.wakeControls();
-    // Move the window reflection across the lacquer, never the hit targets.
-    if (this.mode !== 'playing' || this.reducedMotion || !('pointerType' in event) || event.pointerType !== 'mouse') return;
-    const offset = Math.round((event.clientX / window.innerWidth - .5) * 10);
-    if (offset === this.reflectionOffset) return;
-    this.reflectionOffset = offset;
-    this.reflection.style.setProperty('--reflection-offset', offset + '%');
-  };
+  private readonly handleUserActivity = (): void => this.wakeControls();
+
+  // Only the reflected light moves. Keep the keys and scale stationary.
+  public lightDesk(travel: number, coolness: number, energy: number): void {
+    const offset = this.reducedMotion ? 0 : Math.round(travel * 400) * .25;
+    const cool = coolness > .51;
+    if (offset !== this.reflectionOffset) {
+      this.reflectionOffset = offset;
+      this.reflection.style.setProperty('--reflection-offset', offset + '%');
+    }
+    if (cool !== this.reflectedShade) {
+      this.reflectedShade = cool;
+      this.reflection.classList.toggle('is-cool', cool);
+    }
+    // Low tungsten glow behind the scale. Round before touching the DOM.
+    const glow = this.reducedMotion || !this.playing ? 0 : Math.min(1, .25 + Math.round(energy * 14) / 12);
+    if (this.lampLevel !== glow) {
+      this.lampLevel = glow;
+      this.lamp.style.opacity = String(glow);
+    }
+  }
 
   private readonly handleFullscreenChange = (): void => {
     const isFs = Boolean(document.fullscreenElement);
@@ -859,8 +914,6 @@ export class Controls {
     const text = `${elapsed} / ${total}`;
     if (this.timeReadout.textContent !== text || !this.seekInput.hasAttribute('aria-valuetext')) {
       this.seekInput.setAttribute('aria-valuetext', `${spokenTime(safeTime)} of ${spokenTime(durationSec)}`);
-      // Follow the cooler light before the second song's reply.
-      this.reflection.classList.toggle('is-cool', this.trackId === 'track2' && safeTime < 133);
       this.elapsedReadout.textContent = elapsed;
       this.totalReadout.textContent = ' / ' + total;
     }
@@ -924,11 +977,12 @@ export class Controls {
     const active = document.activeElement;
     const focus = !immediate && this.rootEl.contains(active);
     if (focus && active instanceof HTMLElement) active.blur();
-    this.mode = mode;
-    if (mode === 'playing' && this.openJournalBtn.getAttribute('aria-label') !== 'Open journal') {
+    // Keep the audition wording on the slip until it has left the desk.
+    if (this.mode === 'playing' && mode === 'cover' && this.openJournalBtn.getAttribute('aria-label') !== 'Open journal') {
       this.openJournalBtn.setAttribute('aria-label', 'Open journal');
       this.openJournalBtn.querySelector('span')!.textContent = 'Open journal';
     }
+    this.mode = mode;
     this.syncModeUI(immediate);
     if (focus) (mode === 'cover' ? this.openJournalBtn : this.playPauseBtn).focus({ preventScroll: true });
   }
@@ -1145,6 +1199,8 @@ export class Controls {
     this.barEl.removeEventListener('click', this.handleBarClick);
 
     this.seekInput.removeEventListener('pointerdown', this.handleSeekStart);
+    this.seekInput.removeEventListener('pointermove', this.handleSeekMove);
+    this.seekInput.removeEventListener('touchstart', this.preventNativeDrag);
     this.seekInput.removeEventListener('input', this.handleSeekInput);
     this.seekInput.removeEventListener('change', this.handleSeekCommit);
     this.seekInput.removeEventListener('lostpointercapture', this.handleSeekEnd);

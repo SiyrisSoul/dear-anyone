@@ -194,6 +194,7 @@ button {
 
 .boot-curtain.is-immediate,
 .cover-overlay.is-immediate,
+.cover-overlay.is-immediate .cover-margin,
 .controls-bar.is-immediate {
   transition: none !important;
 }
@@ -242,23 +243,37 @@ button:disabled { cursor: default; }
   position: absolute;
   inset: 0;
   opacity: 1;
-  transition: opacity .34s ease .14s;
+  transition: visibility 0s;
+  z-index: 1;
 }
 .ui-layer.is-arriving :is(.cover-overlay, .controls-bar, .ui-loading) {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
 }
+/* Pull the paper slip toward the near edge as the book opens. The
+   player sits a little farther down the desk and catches up to the lens. */
 .cover-overlay.is-hidden, .controls-bar:not(.is-visible) {
-  transition: opacity .13s ease, visibility 0s .13s;
   visibility: hidden;
-  opacity: 0;
   pointer-events: none;
 }
+.cover-overlay.is-hidden { transition: visibility 0s .40s; }
+.cover-overlay.is-hidden .cover-margin {
+  translate: -3% calc(110% + var(--dock-gap) + 22px);
+  rotate: -2deg;
+  transition: translate .38s cubic-bezier(.52,.01,.77,.66), rotate .39s ease-in;
+}
+.ui-layer.is-arriving .cover-margin {
+  translate: -1% 8px;
+  rotate: -.34deg;
+  opacity: 0;
+}
+.cover-overlay.is-hidden .cover-scrim { opacity: 0; }
 .cover-scrim {
   position: absolute;
   inset: auto 0 0;
   height: calc(var(--cover-height) + var(--dock-gap) + 30px);
+  transition: opacity .4s ease;
   background: linear-gradient(to top, #030c0d63, transparent);
 }
 .cover-margin, .controls-bar {
@@ -273,6 +288,7 @@ button:disabled { cursor: default; }
 }
 .cover-margin {
   --focus-ring: #075959;
+  transition: translate .54s cubic-bezier(.21,.71,.25,1) .21s, rotate .58s ease-out .19s, opacity .29s ease;
   max-width: 810px;
   height: var(--cover-height);
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -295,6 +311,9 @@ button:disabled { cursor: default; }
 }
 .cover-margin::after { inset: 9px 10px; border-color: #7756293d; }
 .cover-overlay.is-hidden .cover-margin { pointer-events: none; }
+@media (min-width: 760px) and (min-height: 501px) {
+  .cover-margin { row-gap: 2px; }
+}
 @media (min-width: 900px) and (min-height: 501px) {
   .cover-margin { transform: rotate(-.28deg); column-gap: 4px; }
 }
@@ -402,9 +421,20 @@ button:disabled { cursor: default; }
   isolation: isolate;
   border: 1px solid transparent;
   color: var(--parchment);
-  transition: opacity .34s ease .14s, filter .13s;
+  transition: translate .56s cubic-bezier(.22,.78,.21,1) .23s, filter .13s;
   --case-angle: perspective(900px) rotateX(5deg) rotateZ(-.17deg);
   --fastener: url('./brass-screw.svg');
+}
+
+.controls-bar:not(.is-visible) {
+  translate: 0 calc(100% + var(--dock-gap) + 26px);
+  transition: translate .32s cubic-bezier(.48,.03,.74,.58), visibility 0s .33s;
+}
+
+/* A keyboard handoff puts the focused key in reach immediately. */
+.controls-bar.is-visible:has(:focus-visible),
+.cover-overlay:not(.is-hidden) .cover-margin:has(:focus-visible) {
+  transition: none;
 }
 
 /* Only the shell recedes into perspective. Keep the printed scale and
@@ -459,7 +489,7 @@ button:disabled { cursor: default; }
   inset: 0 -6%;
   background: linear-gradient(121deg, transparent 42%, #ffdf9111 59%, #ffe4ae1c 61%, #ffe4ae0d 63%, transparent 75%);
   transform: translateX(var(--reflection-offset, 0%));
-  transition: transform .8s ease-out, opacity 3s;
+  transition: transform .26s linear, opacity 3s;
 }
 .desk-reflection.is-cool::before { opacity: .22; }
 .keepsake-actions::before {
@@ -603,6 +633,21 @@ button:disabled { cursor: default; }
     linear-gradient(180deg, #111d1b, #091413 65%, #152321);
   box-shadow: inset 0 3px 4px #010404cc, inset 0 1px 0 #000, 0 1px .6px #fde0a277, 0 -1px 1px #0008;
 }
+.dial-light {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 2px -5px;
+  border-radius: 4px;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse at 85% 60%, #ffbd492e, transparent 73%),
+    linear-gradient(0deg, #ef993125, transparent 46%);
+  transition: opacity .24s linear;
+}
+.desk-reflection.is-cool ~ .controls-timeline .dial-light {
+  background: radial-gradient(ellipse at 85% 55%, #ffcb7333, transparent 65%);
+}
 .ctrl-current-title { display: none; }
 .time-elapsed { color: #ffdf96; text-shadow: 0 0 5px #f6c2684c; }
 .time-readout, .popover-duration {
@@ -646,6 +691,7 @@ input[type="range"] {
   touch-action: pan-y;
 }
 input.seek-slider {
+  touch-action: none;
   --spent: #fbd886;
   --remaining: #726c58;
   --thumb-width: 15px;
@@ -1433,7 +1479,7 @@ input.calib-slider { --progress: 0%; }
   }
 }
 @media (forced-colors: active) {
-  .controls-bar::before, .controls-bar::after, .desk-reflection,
+  .controls-bar::before, .controls-bar::after, .desk-reflection, .dial-light,
   .ctrl-key::before, .ctrl-btn--play::before, .ctrl-btn--play::after { display: none; }
   /* SVG fibre tiles survive forced colors and can hide light system icons. */
   .controls-bar, .ctrl-popover, .settings-head, .cover-margin { background: Canvas; }
