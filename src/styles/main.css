@@ -360,12 +360,36 @@ button:disabled { cursor: default; }
   letter-spacing: .09em;
   color: #604222;
 }
+.cover-catalog svg {
+  width: 17px;
+  height: 17px;
+  margin: -2px -4px -2px 0;
+  color: #493b26;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #6142268c;
+}
+.cover-link[aria-current] .cover-catalog svg {
+  background: #143c36;
+  color: #ffe2a3;
+}
+.cover-link[aria-current] .cover-catalog { color: #143c36; }
 .cover-catalog i { width: 24px; height: 1px; background: currentColor; opacity: .65; }
-.cover-link-title {
+.cover-link-title > span {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   background: linear-gradient(1deg, #ebc12124, #ebc12185 25%, #f3d53d87 56%, transparent 57%) left bottom / 0% 98% no-repeat;
   transition: background-size .32s var(--ease-archival);
 }
-.cover-link:is(:hover, :focus-visible) .cover-link-title { background-size: 100% 98%; }
+.cover-link[aria-current] .cover-link-title > span { background-size: 100% 98%; }
+.cover-link:is(:hover, :focus-visible) .cover-link-title {
+  color: #103931;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .16em;
+}
+@media (forced-colors: active) {
+  .cover-link[aria-current] .cover-link-title { text-decoration: underline; }
+}
 .cover-open-btn, .ended-btn--primary {
   color: #251e12;
   background: var(--brass-surface);
@@ -1371,8 +1395,6 @@ input.calib-slider { --progress: 0%; }
   .transcript-body { padding-top: 4px; }
 }
 @media (min-width: 480px) and (max-width: 569px) and (max-height: 500px) {
-  .cover-open-btn { padding: 0 10px; }
-  .cover-open-btn span, .cover-catalog { display: none; }
   .time-readout { font-size: .625rem; }
   .controls-timeline { margin: 0 4px; gap: 4px; }
 }
@@ -1423,9 +1445,11 @@ input.calib-slider { --progress: 0%; }
     }
   }
   @container journal-ui (max-width: 36rem) {
-    .cover-open-btn { padding: 0 10px; }
-    .cover-open-btn span, .cover-catalog { display: none; }
-    .cover-link { font-size: min(1rem, 3.05vw, 22px); }
+    .cover-open-btn { padding: 0 10px 0 6px; gap: 3px; font-size: min(1rem, 3.1vw); }
+    .cover-link { flex-direction: row; gap: 6px; font-size: min(1rem, 3.05vw); }
+    .cover-catalog { flex: none; gap: 3px; }
+    .cover-catalog svg { margin: 0; width: 15px; height: 15px; }
+    .cover-catalog i, .cover-catalog span { display: none; }
   }
 }
 @media (max-width: 479px), (min-height: 501px) {

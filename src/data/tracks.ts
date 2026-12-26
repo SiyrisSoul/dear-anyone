@@ -35,18 +35,22 @@ export const TRACK_LIST: TrackMeta[] = [TRACKS.track1, TRACKS.track2];
  * Keep the album master and its immutable URL untouched for normal visits.
  */
 export function listeningEdition(search: string) {
-  const selection = new URLSearchParams(search).get('audition');
+  const query = new URLSearchParams(search);
+  const selection = query.get('audition');
   const reply = selection === 'reply';
   const audition = reply || selection === 'original';
   const recordings = reply ? {
     ...TRACKS,
     track2: { ...TRACKS.track2, audioUrl: '/media/Tell-Me-Something-Specific-Reply.mp3' },
   } : TRACKS;
-  const firstTrack: TrackId = audition ? 'track2' : 'track1';
+  // Public links only select a recording. Playback still requires a gesture.
+  const song = query.get('track');
+  const firstTrack: TrackId = audition || song === '2' ? 'track2' : 'track1';
+  const opening = `Play song ${TRACKS[firstTrack].romanNumeral}`;
   return {
     recordings,
     firstTrack,
     cue: audition ? 184 : 0,
-    label: audition ? reply ? 'Hear edit' : 'Hear original' : 'Open journal',
+    label: audition ? reply ? 'Hear edit' : 'Hear original' : opening,
   };
 }

@@ -67,3 +67,7 @@ The player checks delay the full-resolution artwork and confirm the illustrated 
 ## Assets
 
 The walnut surface uses a locally encoded copy of [Walnut Veneer 02 by Jenelle van Heerden, Poly Haven](https://polyhaven.com/a/walnut_veneer_02) (CC0). The typefaces are bundled locally via Fontsource, including La Belle Aurore and Reenie Beanie for the two hands. An original single-character face in `src/styles/initial.css` gives the first hand its capital I. The private reference photos and source kit stay outside version control and are excluded from deployment. Browser captures and development output are local only.
+
+## Link to a song
+
+[Song I](https://dear-anyone.vercel.app/?track=1) and [Song II](https://dear-anyone.vercel.app/?track=2) each select the original recording at the beginning. The journal waits for the listener to press play. The plain URL still opens Song I. If the interactive player cannot start, a song link goes to its matching heading in the static edition.

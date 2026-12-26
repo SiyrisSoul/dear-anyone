@@ -171,8 +171,8 @@ export class Controls {
     const trackLink = (track: TrackMeta) => `
       <button type="button" class="cover-link" data-cover-track="${track.id}"
         aria-label="Play ${track.title}, ${spokenTime(track.durationSec)}" title="Play ${track.title}">
-        <span class="cover-catalog">${track.romanNumeral}<i></i><span>${formatTime(track.durationSec)}</span></span>
-        <span class="cover-link-title">${track.title}</span>
+        <span class="cover-catalog">${ICONS.play}${track.romanNumeral}<i></i><span>${formatTime(track.durationSec)}</span></span>
+        <span class="cover-link-title" id="cover-title-${track.id}"><span>${track.title}</span></span>
       </button>`;
 
     this.coverEl.innerHTML = `
@@ -182,7 +182,7 @@ export class Controls {
       <div class="cover-margin">
         <span class="cover-clip" aria-hidden="true"></span>
         <button type="button" class="cover-open-btn" data-action="open-journal" aria-label="${options.openingLabel}" aria-keyshortcuts="Space K">
-          ${ICONS.play}<span>${options.openingLabel}</span>
+          ${ICONS.play}<span id="cover-action">${options.openingLabel}</span>
         </button>
         ${this.tracks.map(trackLink).join('')}
         <button type="button" class="cover-subtle-link" data-action="open-transcript" title="Transcript (T)"
@@ -885,6 +885,17 @@ export class Controls {
 
   private syncTrackUI(): void {
     const track = this.tracks.find((t) => t.id === this.trackId);
+    // The cover also reappears when the listener returns from a different song.
+    this.coverEl.querySelectorAll<HTMLButtonElement>('[data-cover-track]').forEach((btn) => {
+      if (btn.dataset.coverTrack === this.trackId) btn.setAttribute('aria-current', 'true');
+      else btn.removeAttribute('aria-current');
+    });
+    this.openJournalBtn.setAttribute('aria-labelledby', `cover-action cover-title-${this.trackId}`);
+    const action = this.openJournalBtn.querySelector('span');
+    if (track && action?.textContent?.startsWith('Play song ')) {
+      action.textContent = `Play song ${track.romanNumeral}`;
+      this.openJournalBtn.setAttribute('aria-label', action.textContent);
+    }
     const romanEl = this.trackPickerBtn.querySelector('.ctrl-roman');
     if (romanEl) {
       romanEl.textContent = track?.romanNumeral ?? 'I';

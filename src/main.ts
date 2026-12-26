@@ -407,11 +407,9 @@ async function bootstrap(): Promise<void> {
   controls.setTime(cue, TRACKS[trackId].durationSec);
   transcriptDrawer.setReducedMotion(reducedMotion);
   fitSheets();
-  if (cue) {
-    transcriptDrawer.setPlayingTrack(trackId);
-    transcriptDrawer.setDisplayedTrack(trackId);
-    audio.seek(cue);
-  }
+  transcriptDrawer.setPlayingTrack(trackId);
+  transcriptDrawer.setDisplayedTrack(trackId);
+  if (cue) audio.seek(cue);
   syncCalibrationReadout(cue);
 
   controls.setBootProgress(1, 'Journal ready');
@@ -994,5 +992,7 @@ async function bootstrap(): Promise<void> {
 void bootstrap().catch(() => {
   // Missing alignment data, disabled storage, or a failed GPU initialization
   // should never leave the music locked behind a loading curtain.
-  window.location.replace('/static.html');
+  const song = new URLSearchParams(window.location.search).get('track');
+  const section = song === '1' || song === '2' ? '#track-' + song : '';
+  window.location.replace('/static.html' + section);
 });
